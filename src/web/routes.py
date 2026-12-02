@@ -17,10 +17,16 @@ from src.application.excel_export import export_station_timetable
 from src.application.oud2_loader import load_oud2
 from src.application.station_timetable import generate_station_timetable
 from src.models.railway import Railway
+from src.models.timetable import StationTimetable, TimetableEntry
 from src.timetable.display_config import (
     BorderConfig,
     BorderSideConfig,
     TimetableDisplayConfig,
+)
+from src.timetable.display_layout import (
+    EntryLayout,
+    get_entry_layout,
+    merge_timetable_hours,
 )
 from src.web.settings import (
     load_station_settings,
@@ -45,6 +51,118 @@ _BORDER_STYLES = {
     "dotted",
     "double",
 }
+_TRAIN_MIDDLE_ROW_HEIGHT = 18.0
+
+
+def _build_timetable_layout(
+    timetable: StationTimetable,
+    config: TimetableDisplayConfig,
+) -> dict[str, list[dict]]:
+    """Build per-entry display rows and shared per-hour row dimensions."""
+    direction_hours = {
+        "down": timetable.down,
+        "up": timetable.up,
+    }
+    layouts_by_direction: dict[
+        str,
+        dict[int, list[tuple[TimetableEntry, EntryLayout]]],
+    ] = {
+        direction: {
+            hour.hour: [
+                (entry, get_entry_layout(entry, config))
+                for entry in hour.entries
+            ]
+            for hour in hours
+        }
+        for direction, hours in direction_hours.items()
+    }
+
+    row_counts: dict[int, int] = {}
+    for slot in merge_timetable_hours(timetable.down, timetable.up):
+        entry_layouts = (
+            *layouts_by_direction["down"].get(slot.hour, []),
+            *layouts_by_direction["up"].get(slot.hour, []),
+        )
+        if entry_layouts:
+            row_count = max(len(layout) for _, layout in entry_layouts)
+        elif (
+            config.destination_position == "bottom"
+            or config.train_type_position == "bottom"
+        ):
+            row_count = 3
+        else:
+            row_count = 2
+        row_counts[slot.hour] = row_count
+
+    result: dict[str, list[dict]] = {}
+    for direction, hours in direction_hours.items():
+        direction_data = []
+        for hour in hours:
+            row_count = row_counts[hour.hour]
+            if row_count == 2:
+                row_heights = [
+                    config.train_upper_row_height,
+                    config.train_lower_row_height,
+                ]
+            else:
+                row_heights = [
+                    config.train_upper_row_height,
+                    _TRAIN_MIDDLE_ROW_HEIGHT,
+                    config.train_lower_row_height,
+                ]
+
+            entries_data = []
+            for entry, layout in layouts_by_direction[direction][hour.hour]:
+                rows = [
+                    [
+                        {
+                            "kind": kind,
+                            "value": _timetable_entry_item_value(
+                                entry,
+                                kind,
+                                config,
+                            ),
+                        }
+                        for kind in row
+                    ]
+                    for row in layout
+                ]
+                entries_data.append(
+                    {
+                        "train_number": entry.train_number,
+                        "train_type_index": entry.train_type.index,
+                        "rows": rows,
+                    }
+                )
+
+            direction_data.append(
+                {
+                    "hour": hour.hour,
+                    "row_count": row_count,
+                    "row_heights": row_heights,
+                    "entries": entries_data,
+                }
+            )
+        result[direction] = direction_data
+    return result
+
+
+def _timetable_entry_item_value(
+    entry: TimetableEntry,
+    kind: str,
+    config: TimetableDisplayConfig,
+) -> str | int:
+    if kind == "destination":
+        return entry.destination.display_name
+    if kind == "train_type":
+        return (
+            entry.train_type.short_name
+            if config.use_train_type_short_name and entry.train_type.short_name
+            else entry.train_type.name
+        )
+    if kind == "minute":
+        return entry.minute
+    raise ValueError(f"Unsupported timetable entry item: {kind}")
 
 
 def _get_session_id(request: Request) -> tuple[str, bool]:
@@ -1238,6 +1356,11 @@ def _render_page(
             "error": error,
             "station_index": station_index,
             "timetable": timetable,
+            "timetable_layout": (
+                _build_timetable_layout(timetable, display_config)
+                if timetable is not None
+                else None
+            ),
             "message": message,
             "train_type_legend": train_type_legend,
             "station_legend": station_legend,

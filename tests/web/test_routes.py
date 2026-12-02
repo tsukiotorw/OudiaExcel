@@ -7,9 +7,52 @@ from openpyxl import load_workbook
 import pytest
 
 from src.application.station_timetable import generate_station_timetable
+from src.models.station import Station
+from src.models.timetable import StationTimetable, TimetableEntry, TimetableHour
+from src.models.train_type import TrainType
 from src.timetable.display_config import TimetableDisplayConfig
 from src.web import routes
 from src.web.main import app
+
+
+def _layout_entry(
+    *,
+    index: int = 0,
+    no_mark: bool = False,
+    train_type_index: int = 0,
+) -> TimetableEntry:
+    return TimetableEntry(
+        minute=7 + index,
+        destination=Station(
+            index=index,
+            name=f"Destination {index}",
+            short_name=f"D{index}",
+            is_no_mark=no_mark,
+        ),
+        train_type=TrainType(train_type_index, "Express", "Exp"),
+        train_number=f"T{index}",
+    )
+
+
+def _layout_timetable(
+    *,
+    down_entries: list[TimetableEntry] | None = None,
+    up_entries: list[TimetableEntry] | None = None,
+) -> StationTimetable:
+    return StationTimetable(
+        station_name="Test",
+        down=[TimetableHour(4, down_entries or [])],
+        up=[TimetableHour(4, up_entries or [])],
+        train_types=[TrainType(0, "Express", "Exp")],
+    )
+
+
+def _hour_layout(layout_data: dict, direction: str, hour: int = 4) -> dict:
+    return next(
+        item
+        for item in layout_data[direction]
+        if item["hour"] == hour
+    )
 
 
 def test_display_config_includes_web_display_options() -> None:
@@ -150,6 +193,187 @@ def test_display_config_train_layout_defaults_and_saved_values() -> None:
         export_config.train_lower_row_height
         == defaults.train_lower_row_height
     )
+
+
+def test_timetable_layout_builds_top_metadata_in_configured_order() -> None:
+    timetable = _layout_timetable(
+        down_entries=[_layout_entry()],
+    )
+    config = TimetableDisplayConfig(
+        destination_position="top",
+        train_type_position="top",
+        metadata_order="train_type_first",
+        use_train_type_short_name=True,
+    )
+
+    layout_data = routes._build_timetable_layout(timetable, config)
+    entry_rows = _hour_layout(layout_data, "down")["entries"][0]["rows"]
+
+    assert entry_rows == [
+        [
+            {"kind": "train_type", "value": "Exp"},
+            {"kind": "destination", "value": "D0"},
+        ],
+        [{"kind": "minute", "value": 7}],
+    ]
+
+
+def test_timetable_layout_builds_bottom_metadata_in_configured_order() -> None:
+    timetable = _layout_timetable(
+        up_entries=[_layout_entry()],
+    )
+    config = TimetableDisplayConfig(
+        destination_position="bottom",
+        train_type_position="bottom",
+        metadata_order="train_type_first",
+    )
+
+    layout_data = routes._build_timetable_layout(timetable, config)
+    entry_rows = _hour_layout(layout_data, "up")["entries"][0]["rows"]
+
+    assert entry_rows == [
+        [],
+        [
+            {"kind": "train_type", "value": "Express"},
+            {"kind": "destination", "value": "D0"},
+        ],
+        [{"kind": "minute", "value": 7}],
+    ]
+
+
+def test_timetable_layout_uses_existing_destination_and_type_visibility() -> None:
+    timetable = _layout_timetable(
+        down_entries=[
+            _layout_entry(no_mark=True),
+            _layout_entry(index=1),
+        ],
+    )
+    config = TimetableDisplayConfig(
+        train_type_column_visible={0: False},
+    )
+
+    layout_data = routes._build_timetable_layout(timetable, config)
+    entries = _hour_layout(layout_data, "down")["entries"]
+
+    assert entries[0]["rows"] == [[], [{"kind": "minute", "value": 7}]]
+    assert entries[1]["rows"] == [
+        [{"kind": "destination", "value": "D1"}],
+        [{"kind": "minute", "value": 8}],
+    ]
+
+
+def test_timetable_layout_shares_maximum_row_count_between_directions() -> None:
+    timetable = _layout_timetable(
+        down_entries=[_layout_entry(no_mark=True)],
+        up_entries=[_layout_entry()],
+    )
+    config = TimetableDisplayConfig(
+        destination_position="bottom",
+        train_type_position="top",
+        train_type_column_visible={0: False},
+    )
+
+    layout_data = routes._build_timetable_layout(timetable, config)
+
+    assert _hour_layout(layout_data, "down")["entries"][0]["rows"] == [
+        [],
+        [{"kind": "minute", "value": 7}],
+    ]
+    assert _hour_layout(layout_data, "down")["row_count"] == 3
+    assert _hour_layout(layout_data, "up")["row_count"] == 3
+
+
+@pytest.mark.parametrize(
+    ("destination_position", "train_type_position", "expected_row_count"),
+    [
+        ("top", "top", 2),
+        ("top", "bottom", 3),
+    ],
+)
+def test_timetable_layout_uses_windows_empty_hour_row_count(
+    destination_position: str,
+    train_type_position: str,
+    expected_row_count: int,
+) -> None:
+    timetable = _layout_timetable()
+    config = TimetableDisplayConfig(
+        destination_position=destination_position,
+        train_type_position=train_type_position,
+    )
+
+    layout_data = routes._build_timetable_layout(timetable, config)
+
+    assert _hour_layout(layout_data, "down")["row_count"] == expected_row_count
+    assert _hour_layout(layout_data, "up")["row_count"] == expected_row_count
+
+
+def test_timetable_layout_includes_configured_row_heights() -> None:
+    timetable = _layout_timetable(up_entries=[_layout_entry()])
+    config = TimetableDisplayConfig(
+        destination_position="bottom",
+        train_type_position="top",
+        train_upper_row_height=13.5,
+        train_lower_row_height=21.5,
+    )
+
+    layout_data = routes._build_timetable_layout(timetable, config)
+
+    assert _hour_layout(layout_data, "up")["row_heights"] == [13.5, 18.0, 21.5]
+
+
+def test_timetable_layout_uses_cell_visibility_not_legend_visibility() -> None:
+    timetable = _layout_timetable(down_entries=[_layout_entry()])
+    config = TimetableDisplayConfig(
+        train_type_visible={0: False},
+        train_type_column_visible={0: True},
+    )
+
+    layout_data = routes._build_timetable_layout(timetable, config)
+    rows = _hour_layout(layout_data, "down")["entries"][0]["rows"]
+
+    assert rows[0] == [
+        {"kind": "destination", "value": "D0"},
+        {"kind": "train_type", "value": "Express"},
+    ]
+
+
+def test_render_page_preserves_existing_context_and_adds_timetable_layout(
+    parsed_railway,
+    monkeypatch,
+) -> None:
+    railway_id = "layout-context-test"
+    file_key = "layout-context-file"
+    captured_context = {}
+    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
+    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    monkeypatch.setattr(
+        routes,
+        "load_station_settings",
+        lambda *_args: {},
+    )
+
+    def capture_template_response(*, request, name, context):
+        captured_context.update(context)
+        return object()
+
+    monkeypatch.setattr(
+        routes.templates,
+        "TemplateResponse",
+        capture_template_response,
+    )
+
+    routes._render_page(
+        request=None,
+        session_id="layout-context-session",
+        railway_id=railway_id,
+        station_index=parsed_railway.stations[0].index,
+    )
+
+    assert "timetable" in captured_context
+    assert "railway" in captured_context
+    assert "train_display_settings" in captured_context
+    assert "timetable_layout" in captured_context
+    assert set(captured_context["timetable_layout"]) == {"down", "up"}
 
 
 @pytest.mark.parametrize(
