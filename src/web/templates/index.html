@@ -931,6 +931,10 @@
                                     value="{{ train_display_settings.train_lower_row_height }}"
                                 >
 
+                                <p class="settings-note">
+                                    行先・列車種別の表示、配置・表示順、上下段の高さの変更は保存後、プレビューに反映されます。
+                                </p>
+
                                 <label>
                                     <input
                                         type="checkbox"
@@ -1122,7 +1126,7 @@
                     </div>
 
                     <div class="timetable-directions">
-                        {% for direction_name, hours, direction in [
+                        {% for direction_name, timetable_hours, direction in [
                             (header_display_settings.up_header_text, timetable.up, "up"),
                             (header_display_settings.down_header_text, timetable.down, "down")
                         ] %}
@@ -1132,7 +1136,7 @@
                             else header_display_settings.up_fill
                         ) %}
                         {% set counts = namespace(max_count=1) %}
-                        {% for hour in hours %}
+                        {% for hour in timetable_hours %}
                             {% if hour.entries|length > counts.max_count %}
                                 {% set counts.max_count = hour.entries|length %}
                             {% endif %}
@@ -1161,11 +1165,25 @@
                                         {% endfor %}
                                     </colgroup>
                                     <tbody>
-                                        {% for hour in hours %}
-                                        <tr class="train-info-row">
+                                        {% for hour in timetable_layout[direction] %}
+                                            {% for row_index in range(hour.row_count) %}
+                                                {% set row_has_minute = namespace(value=false) %}
+                                                {% for entry in hour.entries %}
+                                                    {% if row_index < entry.rows|length and entry.rows[row_index]|selectattr('kind', 'equalto', 'minute')|list|length > 0 %}
+                                                        {% set row_has_minute.value = true %}
+                                                    {% endif %}
+                                                {% endfor %}
+                                        <tr
+                                            class="{% if row_has_minute.value %}minute-row{% else %}train-info-row{% endif %}"
+                                            data-hour-row-index="{{ row_index }}"
+                                            data-hour-row-count="{{ hour.row_count }}"
+                                            {% if row_index == hour.row_count - 1 %}data-hour-last-row="true"{% endif %}
+                                            style="--train-row-height: {{ hour.row_heights[row_index] }}pt;"
+                                        >
+                                            {% if row_index == 0 %}
                                             <th
                                                 class="hour-cell"
-                                                rowspan="2"
+                                                rowspan="{{ hour.row_count }}"
                                                 style="
                                                     font-family: '{{ hour_display_settings.font_name }}', sans-serif;
                                                     font-size: {{ hour_display_settings.font_size }}px;
@@ -1174,78 +1192,32 @@
                                                     background-color: #{{ hour_display_settings.fill }};
                                                     {% endif %}
                                                 "
-                                            >
-                                                {{ hour.hour }}
-                                            </th>
+                                            >{{ hour.hour }}</th>
+                                            {% endif %}
 
                                             {% for entry in hour.entries %}
+                                                {% set row_items = entry.rows[row_index] if row_index < entry.rows|length else [] %}
+                                                {% set cell_has_minute = row_items|selectattr('kind', 'equalto', 'minute')|list|length > 0 %}
                                             <td
-                                                class="train-info-cell"
+                                                class="{% if cell_has_minute %}minute-cell{% else %}train-info-cell{% endif %}"
+                                                data-row-kind="{% if cell_has_minute %}minute{% elif row_items %}metadata{% else %}spacer{% endif %}"
                                                 data-direction="{{ direction }}"
                                                 data-hour="{{ hour.hour }}"
-                                                data-train-type-index="{{ entry.train_type.index }}"
-                                                style="
-                                                    font-family: '{{ train_display_settings.metadata_font_name }}', sans-serif;
-                                                    font-size: {{ train_display_settings.metadata_font_size }}px;
-                                                "
-                                            >
-                                                {% if not entry.destination.is_no_mark %}
-                                                <span class="destination">
-                                                    {{ entry.destination.display_name }}
-                                                </span>
-                                                {% endif %}
-                                                <span
-                                                    class="train-type"
-                                                    data-train-type-index="{{ entry.train_type.index }}"
-                                                    data-full-name="{{ entry.train_type.name }}"
-                                                    data-short-name="{{ entry.train_type.short_name or entry.train_type.name }}"
-                                                    style="color: #{{ train_type_colors.get(entry.train_type.index, '000000') }};"
-                                                >{% if train_display_settings.use_train_type_short_name and entry.train_type.short_name %}{{ entry.train_type.short_name }}{% else %}{{ entry.train_type.name }}{% endif %}</span>
-                                            </td>
+                                                data-train-type-index="{{ entry.train_type_index }}"
+                                                style="{% if cell_has_minute %}font-family: '{{ train_display_settings.minute_font_name }}', sans-serif; font-size: {{ train_display_settings.minute_font_size }}px; color: #{{ train_display_settings.minute_font_color }};{% else %}font-family: '{{ train_display_settings.metadata_font_name }}', sans-serif; font-size: {{ train_display_settings.metadata_font_size }}px;{% endif %}"
+                                            >{% for item in row_items %}{% if not loop.first %} {% endif %}{% if item.kind == 'destination' %}<span class="destination">{{ item.value }}</span>{% elif item.kind == 'train_type' %}<span class="train-type" data-train-type-index="{{ entry.train_type_index }}" data-full-name="{{ item.full_name }}" data-short-name="{{ item.short_name or item.full_name }}" style="color: #{{ train_type_colors.get(entry.train_type_index, '000000') }};">{{ item.value }}</span>{% elif item.kind == 'minute' %}{{ "%02d"|format(item.value) }}{% endif %}{% endfor %}</td>
                                             {% endfor %}
 
                                             {% for i in range(counts.max_count - hour.entries|length) %}
                                             <td
-                                                class="train-info-cell"
+                                                class="{% if row_has_minute.value %}minute-cell{% else %}train-info-cell{% endif %}"
+                                                data-row-kind="{% if row_has_minute.value %}minute{% else %}spacer{% endif %}"
                                                 data-direction="{{ direction }}"
                                                 data-hour="{{ hour.hour }}"
-                                                style="
-                                                    font-family: '{{ train_display_settings.metadata_font_name }}', sans-serif;
-                                                    font-size: {{ train_display_settings.metadata_font_size }}px;
-                                                "
                                             ></td>
                                             {% endfor %}
                                         </tr>
-                                        <tr class="minute-row">
-                                            {% for entry in hour.entries %}
-                                            <td
-                                                class="minute-cell"
-                                                data-direction="{{ direction }}"
-                                                data-hour="{{ hour.hour }}"
-                                                data-train-type-index="{{ entry.train_type.index }}"
-                                                style="
-                                                    font-family: '{{ train_display_settings.minute_font_name }}', sans-serif;
-                                                    font-size: {{ train_display_settings.minute_font_size }}px;
-                                                    color: #{{ train_display_settings.minute_font_color }};
-                                                "
-                                            >
-                                                {{ "%02d"|format(entry.minute) }}
-                                            </td>
                                             {% endfor %}
-
-                                            {% for i in range(counts.max_count - hour.entries|length) %}
-                                            <td
-                                                class="minute-cell"
-                                                data-direction="{{ direction }}"
-                                                data-hour="{{ hour.hour }}"
-                                                style="
-                                                    font-family: '{{ train_display_settings.minute_font_name }}', sans-serif;
-                                                    font-size: {{ train_display_settings.minute_font_size }}px;
-                                                    color: #{{ train_display_settings.minute_font_color }};
-                                                "
-                                            ></td>
-                                            {% endfor %}
-                                        </tr>
                                         {% endfor %}
                                     </tbody>
                                 </table>
@@ -1445,11 +1417,6 @@
         const downFill = document.getElementById("down_fill");
         const downAltFill = document.getElementById("down_alt_fill");
         const useTrainTypeShortName = document.getElementById("use_train_type_short_name");
-        const showDestination = document.getElementById("show_destination");
-
-        const trainTypeVisibilityControls = document.querySelectorAll(
-            'input[name^="train_type_column_visible_"]'
-        );
         const trainTypeColorControls = document.querySelectorAll(
             'input[name^="train_type_color_"]'
         );
@@ -1550,6 +1517,7 @@
                     : null;
 
                 const useTrainTypeFill =
+                    cell.dataset.rowKind === "metadata" &&
                     (mode === "none" || mode === "metadata") &&
                     trainTypeFill &&
                     trainTypeFill.dataset.hasValue === "true";
@@ -1615,37 +1583,6 @@
                     
             });
 
-            // 行先の表示・非表示
-            document.querySelectorAll(".destination").forEach((element) => {
-                element.style.display =
-                    showDestination && !showDestination.checked
-                        ? "none"
-                        : "";
-            });
-
-            // 列車種別の略称と表示・非表示
-            const visibility = new Map();
-
-            trainTypeVisibilityControls.forEach((control) => {
-                const index = control.name.replace(
-                    "train_type_column_visible_",
-                    ""
-                );
-                visibility.set(index, control.checked);
-            });
-
-            // 列車種別名だけを表示・非表示にする
-            document.querySelectorAll(
-                ".train-type[data-train-type-index]"
-            ).forEach((element) => {
-                const index = element.dataset.trainTypeIndex;
-
-                element.style.display =
-                    visibility.has(index) && !visibility.get(index)
-                        ? "none"
-                        : "";
-            });
-
             // 列車種別の略称表示
             document.querySelectorAll(".train-type").forEach((element) => {
                 const useShort =
@@ -1685,8 +1622,6 @@
             downFill,
             downAltFill,
             useTrainTypeShortName,
-            showDestination,
-            ...trainTypeVisibilityControls,
             ...trainTypeColorControls,
             ...trainTypeFillControls,
             ...trainTypeFillHexControls,
@@ -2042,6 +1977,10 @@
         // 列車欄の罫線プレビューを更新する
         function updateTrainBorderPreview() {
             trainCells.forEach((trainCell) => {
+                const row = trainCell.parentElement;
+                const rowIndex = Number(row.dataset.hourRowIndex);
+                const rowCount = Number(row.dataset.hourRowCount);
+
                 Object.entries(trainBorders).forEach(([side, controls]) => {
                     if (
                         !controls.enabled ||
@@ -2054,20 +1993,19 @@
                     const property =
                         `border${side.charAt(0).toUpperCase()}${side.slice(1)}`;
 
-                    // 外枠の上辺は列車情報セルだけに適用する
-                    if (side === "top" && trainCell.classList.contains("minute-cell")) {
+                    if (side === "top" && rowIndex !== 0) {
                         trainCell.style[property] = "none";
                         return;
                     }
 
-                    // 外枠の下辺は分セルだけに適用する
-                    if (side === "bottom" && trainCell.classList.contains("train-info-cell")) {
+                    if (side === "bottom" && rowIndex !== rowCount - 1) {
                         trainCell.style[property] = "none";
                         return;
                     }
 
                     if (!controls.enabled.checked) {
-                        trainCell.style[property] = "none";
+                        trainCell.style[property] =
+                            side === "bottom" ? "" : "none";
                         return;
                     }
 
@@ -2084,26 +2022,16 @@
         function updateTrainMinuteBorderPreview() {
             const { enabled, color, style } = trainMinuteBorder;
 
-            document.querySelectorAll(".train-info-cell").forEach((cell) => {
-                if (!enabled || !color || !style) {
-                    return;
-                }
-
-                if (!enabled.checked) {
-                    cell.style.borderBottom = "none";
+            document.querySelectorAll(".minute-cell").forEach((cell) => {
+                if (!enabled || !color || !style || !enabled.checked) {
+                    cell.style.borderTop = "none";
                     return;
                 }
 
                 const lineStyle = borderStyles[style.value];
-
-                if (lineStyle) {
-                    cell.style.borderBottom =
-                        `${lineStyle} ${color.value}`;
-                }
-            });
-
-            document.querySelectorAll(".minute-cell").forEach((cell) => {
-                cell.style.borderTop = "none";
+                cell.style.borderTop = lineStyle
+                    ? `${lineStyle} ${color.value}`
+                    : "none";
             });
         }
 

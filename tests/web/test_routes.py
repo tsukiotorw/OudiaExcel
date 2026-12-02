@@ -3,6 +3,7 @@ from io import BytesIO
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 from openpyxl import load_workbook
 import pytest
 
@@ -52,6 +53,66 @@ def _hour_layout(layout_data: dict, direction: str, hour: int = 4) -> dict:
         item
         for item in layout_data[direction]
         if item["hour"] == hour
+    )
+
+
+def _render_layout_page(
+    monkeypatch,
+    parsed_railway,
+    timetable: StationTimetable,
+    *,
+    train_settings: dict | None = None,
+    train_type_column_visible: dict | None = None,
+) -> str:
+    railway_id = "layout-html-test"
+    file_key = "layout-html-file"
+    settings = {
+        "display_settings": {
+            "train": train_settings or {},
+            "train_type_column_visible": train_type_column_visible or {},
+        }
+    }
+    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
+    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    monkeypatch.setattr(
+        routes,
+        "load_station_settings",
+        lambda *_args: settings,
+    )
+    monkeypatch.setattr(
+        routes,
+        "generate_station_timetable",
+        lambda *_args: timetable,
+    )
+
+    def render_template(*, request, name, context):
+        test_request = Request(
+            {
+                "type": "http",
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "http",
+                "path": "/",
+                "raw_path": b"/",
+                "query_string": b"",
+                "headers": [],
+                "server": ("testserver", 80),
+                "client": ("testclient", 50000),
+                "app": app,
+            }
+        )
+
+        return routes.templates.env.get_template(name).render(
+            **context,
+            request=test_request,
+        )
+
+    monkeypatch.setattr(routes.templates, "TemplateResponse", render_template)
+    return routes._render_page(
+        request=None,
+        session_id="layout-html-session",
+        railway_id=railway_id,
+        station_index=parsed_railway.stations[0].index,
     )
 
 
@@ -211,7 +272,12 @@ def test_timetable_layout_builds_top_metadata_in_configured_order() -> None:
 
     assert entry_rows == [
         [
-            {"kind": "train_type", "value": "Exp"},
+            {
+                "kind": "train_type",
+                "value": "Exp",
+                "full_name": "Express",
+                "short_name": "Exp",
+            },
             {"kind": "destination", "value": "D0"},
         ],
         [{"kind": "minute", "value": 7}],
@@ -234,7 +300,12 @@ def test_timetable_layout_builds_bottom_metadata_in_configured_order() -> None:
     assert entry_rows == [
         [],
         [
-            {"kind": "train_type", "value": "Express"},
+            {
+                "kind": "train_type",
+                "value": "Express",
+                "full_name": "Express",
+                "short_name": "Exp",
+            },
             {"kind": "destination", "value": "D0"},
         ],
         [{"kind": "minute", "value": 7}],
@@ -333,7 +404,12 @@ def test_timetable_layout_uses_cell_visibility_not_legend_visibility() -> None:
 
     assert rows[0] == [
         {"kind": "destination", "value": "D0"},
-        {"kind": "train_type", "value": "Express"},
+        {
+            "kind": "train_type",
+            "value": "Express",
+            "full_name": "Express",
+            "short_name": "Exp",
+        },
     ]
 
 
@@ -374,6 +450,296 @@ def test_render_page_preserves_existing_context_and_adds_timetable_layout(
     assert "train_display_settings" in captured_context
     assert "timetable_layout" in captured_context
     assert set(captured_context["timetable_layout"]) == {"down", "up"}
+
+
+def _direction_timetable_html(html: str, direction: str) -> str:
+    section = re.search(
+        rf'<section class="direction">(?:(?!</section>).)*?'
+        rf'data-direction="{direction}"(?:(?!</section>).)*?</section>',
+        html,
+        re.DOTALL,
+    )
+    assert section is not None
+    timetable = re.search(
+        r'<table class="station-timetable">.*?</table>',
+        section.group(),
+        re.DOTALL,
+    )
+    assert timetable is not None
+    return timetable.group()
+
+
+def test_timetable_layout_renders_default_rows_and_train_type_names(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    timetable = _layout_timetable(
+        down_entries=[_layout_entry()],
+        up_entries=[_layout_entry()],
+    )
+
+    html = _render_layout_page(monkeypatch, parsed_railway, timetable)
+
+    for direction in ("down", "up"):
+        table = _direction_timetable_html(html, direction)
+        rows = re.findall(r'<tr\b([^>]*)>(.*?)</tr>', table, re.DOTALL)
+        assert len(rows) == 2
+        assert all('data-hour-row-count="2"' in attrs for attrs, _ in rows)
+        assert 'rowspan="2"' in table
+        assert "--train-row-height: 18.0pt;" in rows[0][0]
+        assert "--train-row-height: 20.0pt;" in rows[1][0]
+        assert 'data-full-name="Express"' in table
+        assert 'data-short-name="Exp"' in table
+        assert "07" in table
+
+
+@pytest.mark.parametrize(
+    ("destination_position", "train_type_position", "expected_kinds"),
+    [
+        ("top", "bottom", ["metadata", "minute", "metadata"]),
+        ("bottom", "top", ["metadata", "minute", "metadata"]),
+    ],
+)
+def test_timetable_layout_renders_separated_metadata_around_minute(
+    monkeypatch,
+    parsed_railway,
+    destination_position: str,
+    train_type_position: str,
+    expected_kinds: list[str],
+) -> None:
+    timetable = _layout_timetable(down_entries=[_layout_entry()])
+    html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        timetable,
+        train_settings={
+            "destination_position": destination_position,
+            "train_type_position": train_type_position,
+        },
+    )
+    table = _direction_timetable_html(html, "down")
+    rows = re.findall(r'<tr\b([^>]*)>(.*?)</tr>', table, re.DOTALL)
+
+    assert len(rows) == 3
+    assert 'rowspan="3"' in table
+    assert [
+        re.search(r'data-row-kind="([^"]+)"', body).group(1)
+        for _, body in rows
+    ] == expected_kinds
+    assert 'class="minute-cell"' in rows[1][1]
+    assert 'data-hour-row-index="0"' in rows[0][0]
+    assert 'data-hour-row-index="2"' in rows[2][0]
+    if destination_position == "top":
+        assert 'class="destination"' in rows[0][1]
+        assert 'class="train-type"' in rows[2][1]
+    else:
+        assert 'class="train-type"' in rows[0][1]
+        assert 'class="destination"' in rows[2][1]
+
+
+def test_timetable_layout_omits_hidden_destination_and_train_type(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    timetable = _layout_timetable(down_entries=[_layout_entry()])
+    html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        timetable,
+        train_settings={"show_destination": False},
+        train_type_column_visible={"0": False},
+    )
+    table = _direction_timetable_html(html, "down")
+
+    assert 'class="destination"' not in table
+    assert 'class="train-type"' not in table
+    assert "Express" not in table
+    assert "D0" not in table
+    assert 'data-row-kind="minute"' in table
+
+
+def test_timetable_layout_preserves_metadata_order_within_a_cell(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    timetable = _layout_timetable(down_entries=[_layout_entry()])
+    html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        timetable,
+        train_settings={"metadata_order": "train_type_first"},
+    )
+    table = _direction_timetable_html(html, "down")
+    metadata_cell = re.search(
+        r'<td\b(?=[^>]*data-row-kind="metadata")[^>]*>(.*?)</td>',
+        table,
+        re.DOTALL,
+    )
+
+    assert metadata_cell is not None
+    assert metadata_cell.group(1).index('class="train-type"') < (
+        metadata_cell.group(1).index('class="destination"')
+    )
+
+
+def test_timetable_layout_renders_shared_rows_padding_and_empty_columns(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    base_timetable = _layout_timetable(
+        down_entries=[_layout_entry(no_mark=True)],
+        up_entries=[_layout_entry(), _layout_entry(index=1)],
+    )
+    timetable = StationTimetable(
+        station_name=base_timetable.station_name,
+        down=[*base_timetable.down, TimetableHour(5, [])],
+        up=base_timetable.up,
+        train_types=base_timetable.train_types,
+    )
+    html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        timetable,
+        train_settings={
+            "destination_position": "bottom",
+            "train_type_position": "top",
+        },
+        train_type_column_visible={"0": False},
+    )
+
+    down_table = _direction_timetable_html(html, "down")
+    up_table = _direction_timetable_html(html, "up")
+    down_rows = re.findall(
+        r'<tr\b([^>]*)>(.*?)</tr>',
+        down_table,
+        re.DOTALL,
+    )
+    up_rows = re.findall(
+        r'<tr\b([^>]*)>(.*?)</tr>',
+        up_table,
+        re.DOTALL,
+    )
+    assert len(down_rows) == 6
+    assert len(up_rows) == 3
+    assert all('data-hour-row-count="3"' in attrs for attrs, _ in down_rows)
+    assert all('data-hour-row-count="3"' in attrs for attrs, _ in up_rows)
+    assert 'rowspan="3"' in down_table
+    assert 'rowspan="3"' in up_table
+    assert len(re.findall(r'<col class="train-column">', down_table)) == 1
+    assert len(re.findall(r'<col class="train-column">', up_table)) == 2
+    down_hour_rows = [
+        row for row in down_rows if 'data-hour="4"' in row[1]
+    ]
+    empty_hour_rows = [
+        row for row in down_rows if 'data-hour="5"' in row[1]
+    ]
+    assert len(down_hour_rows) == 3
+    assert len(empty_hour_rows) == 3
+    assert all(
+        len(re.findall(r'<td\b', body)) == 1
+        for _, body in down_hour_rows
+    )
+    assert all(
+        len(re.findall(r'<td\b', body)) == 2
+        for _, body in up_rows
+    )
+    assert 'data-row-kind="spacer"' in down_hour_rows[2][1]
+    assert re.search(
+        r'<td\b(?=[^>]*class="train-info-cell")'
+        r'(?=[^>]*data-row-kind="spacer")'
+        r'(?=[^>]*data-direction="down")'
+        r'(?=[^>]*data-hour="4")'
+        r'(?=[^>]*data-train-type-index="0")[^>]*>',
+        down_hour_rows[2][1],
+    )
+    assert re.search(
+        r'<td\b(?=[^>]*data-direction="down")'
+        r'(?=[^>]*data-hour="4")'
+        r'(?=[^>]*data-train-type-index="0")[^>]*>',
+        down_hour_rows[0][1],
+    )
+    train_cells = re.findall(r'<td\b([^>]*)>', down_hour_rows[0][1])
+    assert all('data-direction="down"' in attrs for attrs in train_cells)
+    assert all('data-hour="4"' in attrs for attrs in train_cells)
+    assert all('data-train-type-index="0"' in attrs for attrs in train_cells)
+
+    blank_cells = re.findall(r'<td\b([^>]*)>', empty_hour_rows[0][1])
+    assert all('data-direction="down"' in attrs for attrs in blank_cells)
+    assert all('data-hour="5"' in attrs for attrs in blank_cells)
+    assert all("data-train-type-index" not in attrs for attrs in blank_cells)
+
+
+def test_timetable_layout_renders_empty_hours_and_destination_aliases(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    empty_timetable = _layout_timetable()
+    empty_html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        empty_timetable,
+        train_settings={
+            "destination_position": "bottom",
+            "train_type_position": "top",
+        },
+    )
+    empty_table = _direction_timetable_html(empty_html, "down")
+    empty_rows = re.findall(r'<tr\b([^>]*)>(.*?)</tr>', empty_table, re.DOTALL)
+    assert len(empty_rows) == 3
+    assert 'rowspan="3"' in empty_table
+    assert all('data-row-kind="spacer"' in body for _, body in empty_rows)
+
+    aliased_timetable = _layout_timetable(
+        down_entries=[
+            _layout_entry(no_mark=True),
+            _layout_entry(index=1),
+        ],
+    )
+    aliased_html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        aliased_timetable,
+    )
+    aliased_table = _direction_timetable_html(aliased_html, "down")
+    metadata_cells = re.findall(
+        r'<td\b([^>]*)>(.*?)</td>',
+        aliased_table,
+        re.DOTALL,
+    )
+    no_mark_cell = next(
+        body
+        for attrs, body in metadata_cells
+        if 'data-train-type-index="0"' in attrs
+        and "train-info-cell" in attrs
+    )
+    assert 'class="destination"' not in no_mark_cell
+    assert ">D1</span>" in aliased_table
+    assert ">08</td>" in aliased_table
+
+
+def test_timetable_layout_renders_configured_pt_heights_and_save_notice(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    timetable = _layout_timetable(down_entries=[_layout_entry()])
+    html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        timetable,
+        train_settings={
+            "destination_position": "bottom",
+            "train_type_position": "top",
+            "train_upper_row_height": 13.5,
+            "train_lower_row_height": 24.5,
+        },
+    )
+    table = _direction_timetable_html(html, "down")
+    rows = re.findall(r'<tr\b([^>]*)>(.*?)</tr>', table, re.DOTALL)
+
+    assert "--train-row-height: 13.5pt;" in rows[0][0]
+    assert "--train-row-height: 18.0pt;" in rows[1][0]
+    assert "--train-row-height: 24.5pt;" in rows[2][0]
+    assert "変更は保存後、プレビューに反映されます" in html
 
 
 @pytest.mark.parametrize(

@@ -122,6 +122,14 @@ def _build_timetable_layout(
                                 kind,
                                 config,
                             ),
+                            **(
+                                {
+                                    "full_name": entry.train_type.name,
+                                    "short_name": entry.train_type.short_name,
+                                }
+                                if kind == "train_type"
+                                else {}
+                            ),
                         }
                         for kind in row
                     ]
