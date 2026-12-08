@@ -615,6 +615,13 @@
                                         {% if not hour_display_settings.fill %}disabled{% endif %}
                                     >
                                 </div>
+                                <label for="hour_column_mode">時刻欄の位置</label>
+                                <select id="hour_column_mode" name="hour_column_mode">
+                                    <option value="separate" {% if hour_column_mode == "separate" %}selected{% endif %}>別配置</option>
+                                    <option value="center" {% if hour_column_mode == "center" %}selected{% endif %}>中央</option>
+                                </select>
+                                <p class="settings-note">変更は保存後、プレビューに反映されます。</p>
+                                <p class="settings-note">中央配置は、画面幅が900px以下の場合、各方向の左端に時間欄を表示します。</p>
                             </div>
                         </details>
 
@@ -1102,6 +1109,7 @@
                     <button type="button" id="export-png">PNG出力</button>
                 </div>
                 <section class="panel timetable-panel">
+                    {% if hour_column_mode != "center" %}
                     <div
                         id="timetable-title"
                         class="timetable-title"
@@ -1125,7 +1133,96 @@
                         {{ timetable.station_name }}駅 時刻表
                     </div>
 
-                    <div class="timetable-directions">
+                    {% endif %}
+                    {% if hour_column_mode == "center" %}
+                    {% set center_counts = namespace(up=1, down=1) %}
+                    {% for hour in center_timetable_layout %}
+                        {% if hour.up and hour.up.entries|length > center_counts.up %}
+                            {% set center_counts.up = hour.up.entries|length %}
+                        {% endif %}
+                        {% if hour.down and hour.down.entries|length > center_counts.down %}
+                            {% set center_counts.down = hour.down.entries|length %}
+                        {% endif %}
+                    {% endfor %}
+                    <div class="center-grid-scroll">
+                        <div
+                            class="center-timetable-grid"
+                            style="
+                                grid-template-columns: repeat({{ center_counts.up }}, 72px) 44px repeat({{ center_counts.down }}, 72px);
+                                grid-template-rows: auto auto {% for hour in center_timetable_layout %}{% for row_height in hour.row_heights %}{{ row_height }}pt {% endfor %}{% endfor %};
+                            "
+                        >
+                            <div
+                                id="timetable-title"
+                                class="timetable-title center-grid-title"
+                                style="grid-row: 1; grid-column: 1 / span {{ center_counts.up + center_counts.down + 1 }}; color: #{{ title_settings.font_color }}; font-family: '{{ title_settings.font_name }}', sans-serif; font-size: {{ title_settings.font_size }}px; {% if title_settings.fill %}background-color: #{{ title_settings.fill }};{% endif %}{% for side in ('top', 'bottom', 'left', 'right') %}{% set border = title_settings.borders[side] %}{% if border.enabled %} border-{{ side }}: {{ {'thin': '1px solid', 'medium': '2px solid', 'thick': '3px solid', 'dashed': '1px dashed', 'dotted': '1px dotted', 'double': '3px double'}[border.style] }} #{{ border.color }};{% else %} border-{{ side }}: none;{% endif %}{% endfor %}"
+                            >{{ timetable.station_name }}駅時刻表</div>
+                            <h3
+                                class="direction-title"
+                                data-direction="up"
+                                style="grid-row: 2; grid-column: 1 / span {{ center_counts.up }}; font-family: '{{ header_display_settings.font_name }}', sans-serif; font-size: {{ header_display_settings.font_size }}px; color: #{{ header_display_settings.font_color }}; {% if header_display_settings.up_fill or header_display_settings.fill %}background-color: #{{ header_display_settings.up_fill or header_display_settings.fill }};{% endif %}"
+                            >{{ header_display_settings.up_header_text }}</h3>
+                            <div
+                                class="direction-title central-hour-header"
+                                style="grid-row: 2; grid-column: {{ center_counts.up + 1 }}; {% if header_display_settings.fill %}background-color: #{{ header_display_settings.fill }};{% endif %}"
+                            ></div>
+                            <h3
+                                class="direction-title"
+                                data-direction="down"
+                                style="grid-row: 2; grid-column: {{ center_counts.up + 2 }} / span {{ center_counts.down }}; font-family: '{{ header_display_settings.font_name }}', sans-serif; font-size: {{ header_display_settings.font_size }}px; color: #{{ header_display_settings.font_color }}; {% if header_display_settings.down_fill or header_display_settings.fill %}background-color: #{{ header_display_settings.down_fill or header_display_settings.fill }};{% endif %}"
+                            >{{ header_display_settings.down_header_text }}</h3>
+                            {% set grid_row = namespace(value=3) %}
+                            {% for hour in center_timetable_layout %}
+                                {% set up_entries = hour.up.entries if hour.up else [] %}
+                                {% set down_entries = hour.down.entries if hour.down else [] %}
+                                <div
+                                    class="hour-cell center-hour-cell"
+                                    data-hour="{{ hour.hour }}"
+                                    data-hour-row-count="{{ hour.row_count }}"
+                                    style="grid-row: {{ grid_row.value }} / span {{ hour.row_count }}; grid-column: {{ center_counts.up + 1 }}; font-family: '{{ hour_display_settings.font_name }}', sans-serif; font-size: {{ hour_display_settings.font_size }}px; color: #{{ hour_display_settings.font_color }}; {% if hour_display_settings.fill %}background-color: #{{ hour_display_settings.fill }};{% endif %}"
+                                >{{ hour.hour }}</div>
+                                {% for direction, entries, column_offset in [("up", up_entries, 0), ("down", down_entries, center_counts.up + 1)] %}
+                                    {% for row_index in range(hour.row_count) %}
+                                        {% set row_has_minute = namespace(value=false) %}
+                                        {% for entry in entries %}
+                                            {% if row_index < entry.rows|length and entry.rows[row_index]|selectattr('kind', 'equalto', 'minute')|list|length > 0 %}
+                                                {% set row_has_minute.value = true %}
+                                            {% endif %}
+                                        {% endfor %}
+                                        {% for entry in entries %}
+                                            {% set row_items = entry.rows[row_index] if row_index < entry.rows|length else [] %}
+                                            {% set cell_has_minute = row_items|selectattr('kind', 'equalto', 'minute')|list|length > 0 %}
+                                            <div
+                                                class="hour-grid-cell {% if cell_has_minute %}minute-cell{% else %}train-info-cell{% endif %} {% if row_index == hour.row_count - 1 %}hour-grid-last-row{% endif %}"
+                                                data-row-kind="{% if cell_has_minute %}minute{% elif row_items %}metadata{% else %}spacer{% endif %}"
+                                                data-direction="{{ direction }}"
+                                                data-hour="{{ hour.hour }}"
+                                                data-train-type-index="{{ entry.train_type_index }}"
+                                                data-hour-row-index="{{ row_index }}"
+                                                data-hour-row-count="{{ hour.row_count }}"
+                                                style="grid-row: {{ grid_row.value + row_index }}; grid-column: {{ column_offset + loop.index }}; --train-row-height: {{ hour.row_heights[row_index] }}pt; {% if cell_has_minute %}font-family: '{{ train_display_settings.minute_font_name }}', sans-serif; font-size: {{ train_display_settings.minute_font_size }}px; color: #{{ train_display_settings.minute_font_color }};{% else %}font-family: '{{ train_display_settings.metadata_font_name }}', sans-serif; font-size: {{ train_display_settings.metadata_font_size }}px;{% endif %}"
+                                            >{% for item in row_items %}{% if not loop.first %} {% endif %}{% if item.kind == 'destination' %}<span class="destination">{{ item.value }}</span>{% elif item.kind == 'train_type' %}<span class="train-type" data-train-type-index="{{ entry.train_type_index }}" data-full-name="{{ item.full_name }}" data-short-name="{{ item.short_name or item.full_name }}" style="color: #{{ train_type_colors.get(entry.train_type_index, '000000') }};">{{ item.value }}</span>{% elif item.kind == 'minute' %}{{ "%02d"|format(item.value) }}{% endif %}{% endfor %}</div>
+                                        {% endfor %}
+                                        {% for i in range((center_counts.up if direction == "up" else center_counts.down) - entries|length) %}
+                                            <div
+                                                class="hour-grid-cell {% if row_has_minute.value %}minute-cell{% else %}train-info-cell{% endif %} {% if row_index == hour.row_count - 1 %}hour-grid-last-row{% endif %}"
+                                                data-row-kind="{% if row_has_minute.value %}minute{% else %}spacer{% endif %}"
+                                                data-direction="{{ direction }}"
+                                                data-hour="{{ hour.hour }}"
+                                                data-hour-row-index="{{ row_index }}"
+                                                data-hour-row-count="{{ hour.row_count }}"
+                                                style="grid-row: {{ grid_row.value + row_index }}; grid-column: {{ column_offset + entries|length + loop.index }}; --train-row-height: {{ hour.row_heights[row_index] }}pt;"
+                                            ></div>
+                                        {% endfor %}
+                                    {% endfor %}
+                                {% endfor %}
+                                {% set grid_row.value = grid_row.value + hour.row_count %}
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    <div class="timetable-directions{% if hour_column_mode == 'center' %} center-narrow-layout{% endif %}">
                         {% for direction_name, timetable_hours, direction in [
                             (header_display_settings.up_header_text, timetable.up, "up"),
                             (header_display_settings.down_header_text, timetable.down, "down")
@@ -1182,7 +1279,7 @@
                                         >
                                             {% if row_index == 0 %}
                                             <th
-                                                class="hour-cell"
+                                                class="hour-cell{% if hour_column_mode == 'center' %} narrow-hour-cell{% endif %}"
                                                 rowspan="{{ hour.row_count }}"
                                                 style="
                                                     font-family: '{{ hour_display_settings.font_name }}', sans-serif;
@@ -1325,7 +1422,9 @@
         const titleFontSize = document.getElementById("title_font_size");
 
         // 下り・上りのヘッダ
-        const directionTitles = document.querySelectorAll(".direction-title");
+        const directionTitles = document.querySelectorAll(
+            ".direction-title, .central-hour-header"
+        );
         const upHeaderText = document.getElementById("up_header_text");
         const downHeaderText = document.getElementById("down_header_text");
         const headerFontName = document.getElementById("header_font_name");
@@ -1783,28 +1882,32 @@
                     : "";
             [
                 {
-                    title: document.querySelector(
-                        '.direction-title[data-direction="up"]'
-                    ),
+                    direction: "up",
                     enabled: upHeaderFillEnabled,
                     fill: upHeaderFill,
                 },
                 {
-                    title: document.querySelector(
-                        '.direction-title[data-direction="down"]'
-                    ),
+                    direction: "down",
                     enabled: downHeaderFillEnabled,
                     fill: downHeaderFill,
                 },
-            ].forEach(({ title, enabled, fill }) => {
-                if (!title) {
-                    return;
-                }
-                title.style.backgroundColor =
-                    enabled && enabled.checked && fill
-                        ? fill.value
-                        : commonHeaderFill;
+            ].forEach(({ direction, enabled, fill }) => {
+                directionTitles.forEach((title) => {
+                    if (title.dataset.direction !== direction) {
+                        return;
+                    }
+                    title.style.backgroundColor =
+                        enabled && enabled.checked && fill
+                            ? fill.value
+                            : commonHeaderFill;
+                });
             });
+            const centralHeader = document.querySelector(
+                ".central-hour-header"
+            );
+            if (centralHeader) {
+                centralHeader.style.backgroundColor = commonHeaderFill;
+            }
         }
 
         function updateHourDisplayPreview() {
@@ -1978,8 +2081,14 @@
         function updateTrainBorderPreview() {
             trainCells.forEach((trainCell) => {
                 const row = trainCell.parentElement;
-                const rowIndex = Number(row.dataset.hourRowIndex);
-                const rowCount = Number(row.dataset.hourRowCount);
+                const rowIndex = Number(
+                    trainCell.dataset.hourRowIndex
+                    ?? row.dataset.hourRowIndex
+                );
+                const rowCount = Number(
+                    trainCell.dataset.hourRowCount
+                    ?? row.dataset.hourRowCount
+                );
 
                 Object.entries(trainBorders).forEach(([side, controls]) => {
                     if (
@@ -2373,8 +2482,45 @@
                 }
 
                 let imageUrl;
+                let exportTarget;
                 try {
-                    const targetRect = target.getBoundingClientRect();
+                    exportTarget = target.cloneNode(true);
+                    Object.assign(exportTarget.style, {
+                        position: "fixed",
+                        left: "-100000px",
+                        top: "0",
+                        width: "max-content",
+                        maxWidth: "none",
+                        overflow: "visible",
+                        opacity: "0",
+                        pointerEvents: "none",
+                        zIndex: "-1",
+                    });
+                    exportTarget.querySelectorAll(
+                        ".table-scroll, .center-grid-scroll"
+                    ).forEach((element) => {
+                        element.style.setProperty("overflow", "visible", "important");
+                        element.style.setProperty("width", "max-content", "important");
+                        element.style.setProperty("max-width", "none", "important");
+                    });
+                    exportTarget.querySelectorAll(".station-timetable").forEach((element) => {
+                        element.style.setProperty("width", "max-content", "important");
+                    });
+                    exportTarget.querySelectorAll(".center-grid-scroll").forEach((element) => {
+                        element.style.setProperty("display", "block", "important");
+                    });
+                    exportTarget.querySelectorAll(".center-timetable-grid").forEach((element) => {
+                        element.style.setProperty("width", "max-content", "important");
+                        element.style.setProperty("min-width", "0", "important");
+                    });
+                    exportTarget.querySelectorAll(
+                        ".timetable-directions.center-narrow-layout"
+                    ).forEach((element) => {
+                        element.style.setProperty("display", "none", "important");
+                    });
+                    target.parentElement.appendChild(exportTarget);
+
+                    const targetRect = exportTarget.getBoundingClientRect();
                     const width = Math.ceil(targetRect.width);
                     const height = Math.ceil(targetRect.height);
                     const backgrounds = [];
@@ -2391,7 +2537,7 @@
                         })[character]
                     );
 
-                    [target, ...target.querySelectorAll("*")].forEach((element) => {
+                    [exportTarget, ...exportTarget.querySelectorAll("*")].forEach((element) => {
                         const style = window.getComputedStyle(element);
                         const rect = element.getBoundingClientRect();
                         const x = rect.left - targetRect.left;
@@ -2469,7 +2615,7 @@
                     });
 
                     const walker = document.createTreeWalker(
-                        target,
+                        exportTarget,
                         NodeFilter.SHOW_TEXT
                     );
                     const range = document.createRange();
@@ -2551,6 +2697,9 @@
                 } catch (error) {
                     window.alert(`PNG出力に失敗しました: ${error.message}`);
                 } finally {
+                    if (exportTarget) {
+                        exportTarget.remove();
+                    }
                     if (imageUrl) {
                         URL.revokeObjectURL(imageUrl);
                     }

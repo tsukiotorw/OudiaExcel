@@ -155,6 +155,34 @@ def _build_timetable_layout(
     return result
 
 
+def _build_center_timetable_layout(
+    timetable: StationTimetable,
+    timetable_layout: dict[str, list[dict]],
+) -> list[dict]:
+    """Combine the direction layouts in the timetable's shared hour order."""
+    layouts_by_direction = {
+        direction: {hour["hour"]: hour for hour in hours}
+        for direction, hours in timetable_layout.items()
+    }
+    center_hours = []
+    for slot in merge_timetable_hours(timetable.down, timetable.up):
+        up_hour = layouts_by_direction["up"].get(slot.hour)
+        down_hour = layouts_by_direction["down"].get(slot.hour)
+        source = up_hour or down_hour
+        if source is None:
+            continue
+        center_hours.append(
+            {
+                "hour": slot.hour,
+                "row_count": source["row_count"],
+                "row_heights": source["row_heights"],
+                "up": up_hour,
+                "down": down_hour,
+            }
+        )
+    return center_hours
+
+
 def _timetable_entry_item_value(
     entry: TimetableEntry,
     kind: str,
@@ -458,6 +486,13 @@ def _display_config_from_settings(
     config.hour_fill = hour["fill"]
     config.hour_border = _border_config_from_settings(
         display_settings.get("hour_border")
+    )
+    hour_column_mode = display_settings.get("hour_column_mode")
+    config.hour_column_mode = (
+        hour_column_mode
+        if isinstance(hour_column_mode, str)
+        and hour_column_mode in {"separate", "center"}
+        else "separate"
     )
 
     timetable_settings = display_settings.get("timetable", {})
@@ -1355,6 +1390,20 @@ def _render_page(
 
             destination_legend.extend(destinations.values())
 
+    timetable_layout = (
+        _build_timetable_layout(timetable, display_config)
+        if timetable is not None
+        else None
+    )
+    center_timetable_layout = (
+        _build_center_timetable_layout(
+            timetable,
+            timetable_layout,
+        )
+        if timetable is not None and timetable_layout is not None
+        else None
+    )
+
     return templates.TemplateResponse(
         request=request,
         name="index.html",
@@ -1364,11 +1413,8 @@ def _render_page(
             "error": error,
             "station_index": station_index,
             "timetable": timetable,
-            "timetable_layout": (
-                _build_timetable_layout(timetable, display_config)
-                if timetable is not None
-                else None
-            ),
+            "timetable_layout": timetable_layout,
+            "center_timetable_layout": center_timetable_layout,
             "message": message,
             "train_type_legend": train_type_legend,
             "station_legend": station_legend,
@@ -1383,6 +1429,7 @@ def _render_page(
             "show_train_type_legend": show_train_type_legend,
             "show_station_legend": show_station_legend,
             "display_settings": display_settings,
+            "hour_column_mode": display_config.hour_column_mode,
             "title_settings": title_settings,
             "header_border": header_border,
             "hour_border": hour_border,
@@ -1553,6 +1600,13 @@ async def save_settings(
     if not isinstance(display_settings, dict):
         display_settings = {}
     existing_config = _display_config_from_settings(existing_settings)
+    hour_column_mode = form_data.get("hour_column_mode")
+    display_settings["hour_column_mode"] = (
+        hour_column_mode
+        if isinstance(hour_column_mode, str)
+        and hour_column_mode in {"separate", "center"}
+        else "separate"
+    )
 
     # 列車欄の表示設定を取得・保存する
     saved_train_display = display_settings.get("train", {})

@@ -249,6 +249,70 @@ th {
     font-size: 16px;
 }
 
+.center-grid-scroll {
+    overflow-x: auto;
+}
+
+.center-timetable-grid {
+    display: grid;
+    width: max-content;
+    min-width: 100%;
+    white-space: nowrap;
+}
+
+.center-timetable-grid > .direction-title {
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+}
+
+.center-timetable-grid > .central-hour-header {
+    background: #d9ead3;
+}
+
+.center-timetable-grid > .center-hour-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: 2px 4px;
+    background: #000000;
+    color: #ffffff;
+    font-weight: bold;
+    text-align: center;
+}
+
+.center-timetable-grid > .hour-grid-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-width: 0;
+    height: var(--train-row-height);
+    padding: 2px 4px;
+    text-align: center;
+}
+
+.center-timetable-grid > .train-info-cell {
+    background: #aec3e8;
+    font-size: 11px;
+    font-weight: bold;
+}
+
+.center-timetable-grid > .minute-cell {
+    background: #ffffff;
+    color: #000000;
+    font-size: 16px;
+}
+
+.center-timetable-grid > .hour-grid-last-row {
+    border-bottom: 1px solid #d5d5d5;
+}
+
+.timetable-directions.center-narrow-layout {
+    display: none;
+}
+
 .station-timetable tr[data-hour-last-row="true"] > .train-info-cell,
 .station-timetable tr[data-hour-last-row="true"] > .minute-cell {
     border-bottom: 1px solid #d5d5d5;
@@ -287,6 +351,14 @@ th {
 @media (max-width: 900px) {
     .timetable-directions {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .center-grid-scroll {
+        display: none;
+    }
+
+    .timetable-directions.center-narrow-layout {
+        display: grid;
     }
 }
 

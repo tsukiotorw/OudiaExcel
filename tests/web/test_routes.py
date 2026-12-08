@@ -63,6 +63,7 @@ def _render_layout_page(
     *,
     train_settings: dict | None = None,
     train_type_column_visible: dict | None = None,
+    hour_column_mode: str = "separate",
 ) -> str:
     railway_id = "layout-html-test"
     file_key = "layout-html-file"
@@ -70,6 +71,7 @@ def _render_layout_page(
         "display_settings": {
             "train": train_settings or {},
             "train_type_column_visible": train_type_column_visible or {},
+            "hour_column_mode": hour_column_mode,
         }
     }
     monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
@@ -1011,6 +1013,198 @@ def test_web_preview_places_up_left_and_down_right_with_matching_data(
                 assert entry.train_type.name in section
                 if not entry.destination.is_no_mark:
                     assert entry.destination.display_name in section
+
+
+def test_hour_column_mode_defaults_and_invalid_saved_value_fall_back() -> None:
+    default_config = routes._display_config_from_settings({})
+    assert default_config.hour_column_mode == "separate"
+    for invalid_value in ("unknown", None, [], 1):
+        config = routes._display_config_from_settings(
+            {"display_settings": {"hour_column_mode": invalid_value}}
+        )
+        assert config.hour_column_mode == "separate"
+
+
+def test_hour_column_mode_is_saved_and_restored(
+    parsed_railway,
+    monkeypatch,
+) -> None:
+    railway_id = "hour-column-mode-test"
+    file_key = "hour-column-mode-file"
+    saved_settings = {}
+    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
+    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    monkeypatch.setattr(
+        routes,
+        "load_station_settings",
+        lambda *_args: saved_settings,
+    )
+
+    def save_settings(**kwargs) -> None:
+        saved_settings.update(kwargs)
+
+    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    response = TestClient(app).post(
+        "/settings",
+        data={
+            "railway_id": railway_id,
+            "station_index": str(parsed_railway.stations[0].index),
+            "hour_column_mode": "center",
+        },
+    )
+
+    assert response.status_code == 200
+    assert saved_settings["display_settings"]["hour_column_mode"] == "center"
+    restored_config = routes._display_config_from_settings(saved_settings)
+    assert restored_config.hour_column_mode == "center"
+    assert 'name="hour_column_mode"' in response.text
+    assert '<option value="center" selected>中央</option>' in response.text
+    assert "変更は保存後、プレビューに反映されます。" in response.text
+    assert "画面幅が900px以下" in response.text
+
+
+def test_center_hour_grid_renders_shared_explicit_rows_and_fallback_cells(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    timetable = StationTimetable(
+        station_name="Center",
+        down=[TimetableHour(5, [_layout_entry()])],
+        up=[
+            TimetableHour(
+                4,
+                [
+                    _layout_entry(no_mark=True),
+                    _layout_entry(no_mark=True, index=1),
+                ],
+            ),
+            TimetableHour(6, []),
+        ],
+        train_types=[TrainType(0, "Express", "Exp")],
+    )
+    html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        timetable,
+        train_settings={
+            "destination_position": "bottom",
+            "train_type_position": "top",
+            "use_train_type_short_name": True,
+        },
+        hour_column_mode="center",
+    )
+
+    assert html.index('data-direction="up"') < html.index(
+        "central-hour-header"
+    ) < html.index('data-direction="down"')
+    assert re.search(
+        r'class="hour-cell center-hour-cell"\s+'
+        r'data-hour="4"\s+data-hour-row-count="2"\s+'
+        r'style="grid-row: 3 / span 2;',
+        html,
+    )
+    assert re.search(
+        r'class="hour-cell center-hour-cell"\s+'
+        r'data-hour="5"\s+data-hour-row-count="3"\s+'
+        r'style="grid-row: 5 / span 3;',
+        html,
+    )
+    assert re.search(
+        r'class="hour-cell center-hour-cell"\s+'
+        r'data-hour="6"\s+data-hour-row-count="3"\s+'
+        r'style="grid-row: 8 / span 3;',
+        html,
+    )
+    assert html.count("class=\"hour-cell narrow-hour-cell\"") == 3
+    assert (
+        "grid-template-columns: repeat(2, 72px) 44px repeat(1, 72px);"
+        in html
+    )
+    assert re.search(
+        r'data-direction="up"\s+data-hour="4"\s+'
+        r'data-train-type-index="0"\s+data-hour-row-index="0"\s+'
+        r'data-hour-row-count="2"\s+style="grid-row: 3; '
+        r'grid-column: 1;',
+        html,
+    )
+    assert re.search(
+        r'data-direction="down"\s+data-hour="5"\s+'
+        r'data-train-type-index="0"\s+data-hour-row-index="2"\s+'
+        r'data-hour-row-count="3"\s+style="grid-row: 7; '
+        r'grid-column: 4;',
+        html,
+    )
+    center_grid_cells = re.findall(
+        r'<div\s+class="hour-grid-cell\b[^>]*>',
+        html,
+    )
+    assert center_grid_cells
+    assert all("grid-row:" in cell for cell in center_grid_cells)
+    assert all("grid-column:" in cell for cell in center_grid_cells)
+    hour_four_up_cells = re.findall(
+        r'<div\b([^>]*)>(.*?)</div>',
+        html,
+        re.DOTALL,
+    )
+    hour_four_up_cells = [
+        body
+        for attrs, body in hour_four_up_cells
+        if 'data-direction="up"' in attrs and 'data-hour="4"' in attrs
+    ]
+    assert hour_four_up_cells
+    assert all("Destination 0" not in body for body in hour_four_up_cells)
+    blank_up_cells = re.findall(
+        r'<div\b([^>]*)>',
+        html,
+    )
+    assert any(
+        'data-direction="up"' in attrs
+        and 'data-hour="5"' in attrs
+        and 'data-train-type-index=' not in attrs
+        for attrs in blank_up_cells
+    )
+    assert "07" in html
+    assert "Exp" in html
+    assert 'data-full-name="Express" data-short-name="Exp"' in html
+
+
+def test_excel_export_receives_saved_center_hour_column_mode(
+    parsed_railway,
+    monkeypatch,
+) -> None:
+    railway_id = "center-export-test"
+    file_key = "center-export-file"
+    saved_settings = {"display_settings": {"hour_column_mode": "center"}}
+    exported_configs = []
+    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
+    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    monkeypatch.setattr(
+        routes,
+        "load_station_settings",
+        lambda *_args: saved_settings,
+    )
+
+    def save_settings(**kwargs) -> None:
+        saved_settings.update(kwargs)
+
+    def export_timetable(_timetable, output_path, display_config) -> None:
+        exported_configs.append(display_config)
+        output_path.write_bytes(b"xlsx-placeholder")
+
+    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "export_station_timetable", export_timetable)
+    response = TestClient(app).post(
+        "/export/excel",
+        data={
+            "railway_id": railway_id,
+            "station_index": str(parsed_railway.stations[0].index),
+            "hour_column_mode": "center",
+        },
+    )
+
+    assert response.status_code == 200
+    assert len(exported_configs) == 1
+    assert exported_configs[0].hour_column_mode == "center"
 
 
 @pytest.mark.parametrize(
