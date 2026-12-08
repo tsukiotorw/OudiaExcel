@@ -276,6 +276,19 @@ def _valid_train_row_height(value: object) -> float | None:
     return float(height)
 
 
+def _valid_train_column_width(value: object) -> float | None:
+    try:
+        width = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+    if not width.is_finite() or not Decimal("1") <= width <= Decimal("50"):
+        return None
+    if width * 2 != (width * 2).to_integral_value():
+        return None
+    return float(width)
+
+
 def _load_style_settings(
     display_settings: dict,
     key: str,
@@ -518,6 +531,10 @@ def _display_config_from_settings(
     train_settings = display_settings.get("train", {})
     if not isinstance(train_settings, dict):
         train_settings = {}
+    config.train_column_width = (
+        _valid_train_column_width(train_settings.get("train_column_width"))
+        or config.train_column_width
+    )
     if include_train_layout_settings:
         config.destination_position = (
             _valid_choice(
@@ -935,6 +952,7 @@ def _render_page(
     train_display_settings.update(saved_train_display)
     train_display_settings.update(
         {
+            "train_column_width": display_config.train_column_width,
             "destination_position": display_config.destination_position,
             "train_type_position": display_config.train_type_position,
             "metadata_order": display_config.metadata_order,
@@ -1415,6 +1433,9 @@ def _render_page(
             "timetable": timetable,
             "timetable_layout": timetable_layout,
             "center_timetable_layout": center_timetable_layout,
+            "train_column_preview_width": (
+                72 * display_config.train_column_width / 7
+            ),
             "message": message,
             "train_type_legend": train_type_legend,
             "station_legend": station_legend,
@@ -1726,6 +1747,16 @@ async def save_settings(
             if submitted is not None
             else None
         ) or getattr(existing_config, key)
+
+    submitted_train_column_width = form_data.get("train_column_width")
+    train_display_settings["train_column_width"] = (
+        existing_config.train_column_width
+        if submitted_train_column_width is None
+        else (
+            _valid_train_column_width(submitted_train_column_width)
+            or TimetableDisplayConfig().train_column_width
+        )
+    )
 
     display_settings["train"] = train_display_settings
     timetable_fill_defaults = {

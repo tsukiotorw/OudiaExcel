@@ -199,7 +199,7 @@ th {
 }
 
 .station-timetable {
-    width: 100%;
+    width: max-content;
     table-layout: fixed;
     border-collapse: collapse;
     white-space: nowrap;
@@ -211,7 +211,7 @@ th {
 }
 
 .station-timetable .train-column {
-    width: 72px;
+    width: var(--train-column-preview-width, 72px);
 }
 
 .station-timetable th,

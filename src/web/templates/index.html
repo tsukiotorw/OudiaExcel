@@ -815,6 +815,20 @@
                                     value="{{ train_display_settings.minute_font_size }}"
                                 >
 
+                                <label for="train_column_width">列車欄の幅 (Excel列幅)</label>
+                                <input
+                                    type="number"
+                                    id="train_column_width"
+                                    name="train_column_width"
+                                    min="1"
+                                    max="50"
+                                    step="0.5"
+                                    value="{{ train_display_settings.train_column_width }}"
+                                >
+                                <p class="settings-note">
+                                    単位：Excel列幅。変更は保存後、プレビューに反映されます。
+                                </p>
+
                                 <label for="minute_color_mode">分の文字色</label>
                                 <select
                                     id="minute_color_mode"
@@ -1108,7 +1122,7 @@
                     >Excel出力</button>
                     <button type="button" id="export-png">PNG出力</button>
                 </div>
-                <section class="panel timetable-panel">
+                <section class="panel timetable-panel" style="--train-column-preview-width: {{ train_column_preview_width }}px;">
                     {% if hour_column_mode != "center" %}
                     <div
                         id="timetable-title"
@@ -1148,7 +1162,7 @@
                         <div
                             class="center-timetable-grid"
                             style="
-                                grid-template-columns: repeat({{ center_counts.up }}, 72px) 44px repeat({{ center_counts.down }}, 72px);
+                                grid-template-columns: repeat({{ center_counts.up }}, {{ train_column_preview_width }}px) 44px repeat({{ center_counts.down }}, {{ train_column_preview_width }}px);
                                 grid-template-rows: auto auto {% for hour in center_timetable_layout %}{% for row_height in hour.row_heights %}{{ row_height }}pt {% endfor %}{% endfor %};
                             "
                         >

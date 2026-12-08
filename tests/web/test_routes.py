@@ -258,6 +258,30 @@ def test_display_config_train_layout_defaults_and_saved_values() -> None:
     )
 
 
+def test_display_config_train_column_width_defaults_and_saved_value() -> None:
+    defaults = TimetableDisplayConfig()
+    assert defaults.train_column_width == 7.0
+    assert routes._display_config_from_settings({}).train_column_width == 7.0
+
+    config = routes._display_config_from_settings(
+        {"display_settings": {"train": {"train_column_width": "10.5"}}}
+    )
+    assert config.train_column_width == 10.5
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["not-a-number", "NaN", "Infinity", "-Infinity", "0.5", "50.5", "1.25", ""],
+)
+def test_display_config_invalid_train_column_width_uses_default(
+    value: str,
+) -> None:
+    config = routes._display_config_from_settings(
+        {"display_settings": {"train": {"train_column_width": value}}}
+    )
+    assert config.train_column_width == 7.0
+
+
 def test_timetable_layout_builds_top_metadata_in_configured_order() -> None:
     timetable = _layout_timetable(
         down_entries=[_layout_entry()],
@@ -1117,7 +1141,7 @@ def test_center_hour_grid_renders_shared_explicit_rows_and_fallback_cells(
     )
     assert html.count("class=\"hour-cell narrow-hour-cell\"") == 3
     assert (
-        "grid-template-columns: repeat(2, 72px) 44px repeat(1, 72px);"
+        "grid-template-columns: repeat(2, 72.0px) 44px repeat(1, 72.0px);"
         in html
     )
     assert re.search(
@@ -1174,7 +1198,12 @@ def test_excel_export_receives_saved_center_hour_column_mode(
 ) -> None:
     railway_id = "center-export-test"
     file_key = "center-export-file"
-    saved_settings = {"display_settings": {"hour_column_mode": "center"}}
+    saved_settings = {
+        "display_settings": {
+            "hour_column_mode": "center",
+            "train": {"train_column_width": 10.5},
+        }
+    }
     exported_configs = []
     monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
     monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
@@ -1205,6 +1234,7 @@ def test_excel_export_receives_saved_center_hour_column_mode(
     assert response.status_code == 200
     assert len(exported_configs) == 1
     assert exported_configs[0].hour_column_mode == "center"
+    assert exported_configs[0].train_column_width == 10.5
 
 
 @pytest.mark.parametrize(
@@ -1492,6 +1522,7 @@ def test_settings_missing_train_layout_fields_preserve_saved_values(
                 "metadata_order": "train_type_first",
                 "train_upper_row_height": 17.5,
                 "train_lower_row_height": 22.0,
+            "train_column_width": 11.5,
             }
         }
     }
@@ -1523,6 +1554,7 @@ def test_settings_missing_train_layout_fields_preserve_saved_values(
     assert train_settings["metadata_order"] == "train_type_first"
     assert train_settings["train_upper_row_height"] == 17.5
     assert train_settings["train_lower_row_height"] == 22.0
+    assert train_settings["train_column_width"] == 11.5
     assert train_settings["metadata_font_name"] == "Other train setting"
 
 
@@ -1581,3 +1613,78 @@ def test_settings_invalid_train_layout_submission_uses_saved_value(
 
     assert response.status_code == 200
     assert saved_settings["display_settings"]["train"][key] == expected
+
+
+def test_train_column_width_is_saved_and_rendered_in_settings_form(
+    parsed_railway,
+    monkeypatch,
+) -> None:
+    railway_id = "train-column-width"
+    file_key = "train-column-width-file"
+    saved_settings = {"display_settings": {"train": {}}}
+    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
+    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    monkeypatch.setattr(
+        routes,
+        "load_station_settings",
+        lambda _session_id, _file_key: saved_settings,
+    )
+
+    def save_settings(**kwargs) -> None:
+        saved_settings.update(kwargs)
+
+    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    response = TestClient(app).post(
+        "/settings",
+        data={
+            "railway_id": railway_id,
+            "station_index": str(parsed_railway.stations[0].index),
+            "train_column_width": "10.5",
+        },
+    )
+
+    assert response.status_code == 200
+    assert saved_settings["display_settings"]["train"]["train_column_width"] == 10.5
+    assert routes._display_config_from_settings(saved_settings).train_column_width == 10.5
+    assert 'name="train_column_width"' in response.text
+    assert 'min="1"' in response.text
+    assert 'max="50"' in response.text
+    assert 'step="0.5"' in response.text
+    assert "変更は保存後、プレビューに反映されます。" in response.text
+
+
+def test_train_column_width_is_rendered_in_all_preview_layouts(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    timetable = StationTimetable(
+        station_name="Width",
+        down=[TimetableHour(5, [_layout_entry()])],
+        up=[TimetableHour(5, [_layout_entry(index=1)])],
+        train_types=[TrainType(0, "Express", "Exp")],
+    )
+    default_html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        timetable,
+        hour_column_mode="center",
+    )
+    assert "--train-column-preview-width: 72.0px" in default_html
+    assert "repeat(1, 72.0px) 44px repeat(1, 72.0px)" in default_html
+
+    narrow_html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        timetable,
+        train_settings={"train_column_width": 10.5},
+    )
+    assert "--train-column-preview-width: 108.0px" in narrow_html
+
+    center_html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        timetable,
+        train_settings={"train_column_width": 10.5},
+        hour_column_mode="center",
+    )
+    assert "repeat(1, 108.0px) 44px repeat(1, 108.0px)" in center_html
