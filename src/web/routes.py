@@ -52,6 +52,14 @@ _BORDER_STYLES = {
     "double",
 }
 _TRAIN_MIDDLE_ROW_HEIGHT = 18.0
+_ACTIVE_TAB_IDS = (
+    "stations",
+    "title",
+    "header",
+    "hour",
+    "train",
+    "legend",
+)
 
 
 def _build_timetable_layout(
@@ -258,6 +266,12 @@ def _valid_choice(value: object, choices: tuple[str, ...]) -> str | None:
     if isinstance(value, str) and value in choices:
         return value
     return None
+
+
+def _normalize_active_tab(value: object) -> str:
+    if isinstance(value, str) and value in _ACTIVE_TAB_IDS:
+        return value
+    return "stations"
 
 
 def _valid_train_row_height(value: object) -> float | None:
@@ -818,7 +832,9 @@ def _render_page(
     error: str | None = None,
     station_index: int | None = None,
     message: str | None = None,
+    active_tab: str = "stations",
 ):
+    active_tab = _normalize_active_tab(active_tab)
     railway = _loaded_railways.get(railway_id) if railway_id else None
     timetable = None
     settings = {}
@@ -1450,6 +1466,7 @@ def _render_page(
             "show_train_type_legend": show_train_type_legend,
             "show_station_legend": show_station_legend,
             "display_settings": display_settings,
+            "active_tab": active_tab,
             "hour_column_mode": display_config.hour_column_mode,
             "title_settings": title_settings,
             "header_border": header_border,
@@ -1590,6 +1607,7 @@ async def save_settings(
         return _set_session_cookie(response, session_id, is_new_session)
 
     form_data = await request.form()
+    active_tab = _normalize_active_tab(form_data.get("active_tab"))
 
     station_aliases: dict[str, str] = {}
     station_no_mark: dict[str, bool] = {}
@@ -2395,6 +2413,7 @@ async def save_settings(
         railway_id=railway_id,
         station_index=selected_index,
         message="駅設定・列車種別の色設定を保存しました。",
+        active_tab=active_tab,
     )
 
     return _set_session_cookie(response, session_id, is_new_session)

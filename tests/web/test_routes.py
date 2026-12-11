@@ -118,6 +118,71 @@ def _render_layout_page(
     )
 
 
+_SETTINGS_TAB_IDS = (
+    "stations",
+    "title",
+    "header",
+    "hour",
+    "train",
+    "legend",
+)
+
+
+def _settings_form_segment(html: str) -> str:
+    start = html.index('<form id="settings-form"')
+    end = html.index("</form>", start)
+    return html[start:end]
+
+
+def _settings_panel_segment(html: str, tab_id: str) -> str:
+    start = html.index(f'id="settings-panel-{tab_id}"')
+    end = html.index("</form>", start)
+
+    for candidate in _SETTINGS_TAB_IDS:
+        candidate_start = html.find(
+            f'id="settings-panel-{candidate}"',
+            start + 1,
+        )
+        if candidate_start != -1 and candidate_start < end:
+            end = candidate_start
+
+    return html[start:end]
+
+
+def _post_settings(
+    monkeypatch,
+    parsed_railway,
+    *,
+    active_tab: str | None = None,
+) -> str:
+    railway_id = "settings-tabs-test"
+    file_key = "settings-tabs-file"
+    saved_settings = {}
+    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
+    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    monkeypatch.setattr(
+        routes,
+        "load_station_settings",
+        lambda *_args: saved_settings,
+    )
+
+    def save_settings(**kwargs) -> None:
+        saved_settings.update(kwargs)
+
+    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+
+    form_data = {
+        "railway_id": railway_id,
+        "station_index": str(parsed_railway.stations[0].index),
+    }
+    if active_tab is not None:
+        form_data["active_tab"] = active_tab
+
+    response = TestClient(app).post("/settings", data=form_data)
+    assert response.status_code == 200
+    return response.text
+
+
 def test_display_config_includes_web_display_options() -> None:
     config = routes._display_config_from_settings(
         {
@@ -1688,3 +1753,168 @@ def test_train_column_width_is_rendered_in_all_preview_layouts(
         hour_column_mode="center",
     )
     assert "repeat(1, 108.0px) 44px repeat(1, 108.0px)" in center_html
+
+
+def test_settings_tabs_render_in_specified_order(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    html = _post_settings(monkeypatch, parsed_railway)
+
+    assert re.findall(
+        r'data-settings-tab="([^"]+)"',
+        html,
+    ) == list(_SETTINGS_TAB_IDS)
+    panel_ids = re.findall(
+        r'id="settings-panel-([^"]+)"',
+        html,
+    )
+    assert len(panel_ids) == 6
+    assert set(panel_ids) == set(_SETTINGS_TAB_IDS)
+
+    tab_buttons = re.findall(
+        r'<button\b[^>]*\brole="tab"(?=[\s>])',
+        html,
+        flags=re.DOTALL,
+    )
+    assert len(tab_buttons) == 6
+    assert html.count('role="tabpanel"') == 6
+
+    for tab_id in _SETTINGS_TAB_IDS:
+        assert f'aria-controls="settings-panel-{tab_id}"' in html
+        assert f'aria-labelledby="settings-tab-{tab_id}"' in html
+
+    assert re.search(
+        r'<button[^>]+id="settings-tab-stations"[^>]+'
+        r'role="tab"[^>]+aria-selected="true"[^>]+'
+        r'aria-controls="settings-panel-stations"[^>]+tabindex="0"',
+        html,
+    )
+    assert html.count('aria-selected="true"') == 1
+    assert html.count('aria-selected="false"') == 5
+    assert html.count('tabindex="-1"') == 5
+    assert len(re.findall(
+        r'<div[^>]+role="tabpanel"[^>]+hidden',
+        html,
+    )) == 5
+
+    form_segment = _settings_form_segment(html)
+    assert form_segment.count('<form id="settings-form"') == 1
+    assert '<button type="submit" form="settings-form">設定を保存</button>' in html
+    assert re.search(
+        r'<input[^>]+id="active_tab"[^>]+'
+        r'name="active_tab"[^>]+value="stations"[^>]*>',
+        form_segment,
+    )
+
+    for input_marker in (
+        'name="alias_',
+        'name="title_font_name"',
+        'name="header_font_name"',
+        'name="hour_column_mode"',
+        'name="train_column_width"',
+        'name="legend_row_height"',
+        'name="train_type_color_',
+    ):
+        assert input_marker in form_segment
+
+    panel_input_markers = {
+        "stations": 'name="alias_',
+        "title": 'name="title_font_name"',
+        "header": 'name="header_font_name"',
+        "hour": 'name="hour_column_mode"',
+        "train": 'name="train_column_width"',
+        "legend": 'name="legend_row_height"',
+    }
+    for tab_id, input_marker in panel_input_markers.items():
+        assert input_marker in _settings_panel_segment(html, tab_id)
+
+    train_panel = _settings_panel_segment(html, "train")
+    assert 'name="train_type_color_' in train_panel
+
+    title_panel = _settings_panel_segment(html, "title")
+    title_font_input = re.search(
+        r'<input[^>]+name="title_font_name"[^>]*>',
+        title_panel,
+    )
+    assert title_font_input
+    assert "disabled" not in title_font_input.group(0)
+
+    hour_panel = _settings_panel_segment(html, "hour")
+    assert "変更は保存後、プレビューに反映されます。" in hour_panel
+    assert "画面幅が900px以下" in hour_panel
+
+    train_panel = _settings_panel_segment(html, "train")
+    assert "単位：Excel列幅。変更は保存後、プレビューに反映されます。" in train_panel
+    assert (
+        "行先・列車種別の表示、配置・表示順、上下段の高さの変更は"
+        "保存後、プレビューに反映されます。"
+    ) in train_panel
+
+
+def test_settings_active_tab_is_selected_after_save(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    html = _post_settings(
+        monkeypatch,
+        parsed_railway,
+        active_tab="train",
+    )
+
+    assert re.search(
+        r'<input[^>]+id="active_tab"[^>]+'
+        r'name="active_tab"[^>]+value="train"[^>]*>',
+        html,
+    )
+    assert re.search(
+        r'<button[^>]+id="settings-tab-train"[^>]+'
+        r'role="tab"[^>]+aria-selected="true"[^>]+'
+        r'aria-controls="settings-panel-train"[^>]+tabindex="0"',
+        html,
+    )
+    assert html.count('aria-selected="true"') == 1
+
+    selected_panel = re.search(
+        r'<div[^>]+id="settings-panel-train"[^>]+'
+        r'role="tabpanel"[^>]+'
+        r'aria-labelledby="settings-tab-train"[^>]*>',
+        html,
+    )
+    assert selected_panel
+    assert "hidden" not in selected_panel.group(0)
+
+    for tab_id in _SETTINGS_TAB_IDS:
+        if tab_id == "train":
+            continue
+        assert re.search(
+            rf'<div[^>]+id="settings-panel-{tab_id}"[^>]+'
+            rf'role="tabpanel"[^>]+'
+            rf'aria-labelledby="settings-tab-{tab_id}"[^>]+hidden',
+            html,
+        )
+
+
+def test_settings_invalid_or_missing_active_tab_falls_back(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    for active_tab in (None, "unknown"):
+        html = _post_settings(
+            monkeypatch,
+            parsed_railway,
+            active_tab=active_tab,
+        )
+
+        assert re.search(
+            r'<input[^>]+id="active_tab"[^>]+'
+            r'name="active_tab"[^>]+value="stations"[^>]*>',
+            html,
+        )
+        assert re.search(
+            r'<button[^>]+id="settings-tab-stations"[^>]+'
+            r'role="tab"[^>]+aria-selected="true"[^>]+'
+            r'aria-controls="settings-panel-stations"[^>]+tabindex="0"',
+            html,
+        )
+        assert html.count('aria-selected="true"') == 1
