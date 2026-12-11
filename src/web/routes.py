@@ -443,8 +443,6 @@ def _border_config_from_settings(settings: object) -> BorderConfig:
 
 def _display_config_from_settings(
     settings: dict,
-    *,
-    include_train_layout_settings: bool = True,
 ) -> TimetableDisplayConfig:
     display_settings = settings.get("display_settings", {})
     if not isinstance(display_settings, dict):
@@ -549,40 +547,39 @@ def _display_config_from_settings(
         _valid_train_column_width(train_settings.get("train_column_width"))
         or config.train_column_width
     )
-    if include_train_layout_settings:
-        config.destination_position = (
-            _valid_choice(
-                train_settings.get("destination_position"),
-                ("top", "bottom"),
-            )
-            or config.destination_position
+    config.destination_position = (
+        _valid_choice(
+            train_settings.get("destination_position"),
+            ("top", "bottom"),
         )
-        config.train_type_position = (
-            _valid_choice(
-                train_settings.get("train_type_position"),
-                ("top", "bottom"),
-            )
-            or config.train_type_position
+        or config.destination_position
+    )
+    config.train_type_position = (
+        _valid_choice(
+            train_settings.get("train_type_position"),
+            ("top", "bottom"),
         )
-        config.metadata_order = (
-            _valid_choice(
-                train_settings.get("metadata_order"),
-                ("destination_first", "train_type_first"),
-            )
-            or config.metadata_order
+        or config.train_type_position
+    )
+    config.metadata_order = (
+        _valid_choice(
+            train_settings.get("metadata_order"),
+            ("destination_first", "train_type_first"),
         )
-        config.train_upper_row_height = (
-            _valid_train_row_height(
-                train_settings.get("train_upper_row_height")
-            )
-            or config.train_upper_row_height
+        or config.metadata_order
+    )
+    config.train_upper_row_height = (
+        _valid_train_row_height(
+            train_settings.get("train_upper_row_height")
         )
-        config.train_lower_row_height = (
-            _valid_train_row_height(
-                train_settings.get("train_lower_row_height")
-            )
-            or config.train_lower_row_height
+        or config.train_upper_row_height
+    )
+    config.train_lower_row_height = (
+        _valid_train_row_height(
+            train_settings.get("train_lower_row_height")
         )
+        or config.train_lower_row_height
+    )
     train_defaults = {
         "metadata_font_name": "源ノ角ゴシック JP",
         "metadata_font_size": 9,
@@ -2454,10 +2451,7 @@ async def export_excel(
     settings = load_station_settings(session_id, file_key)
     _apply_station_settings(railway, settings)
     timetable = generate_station_timetable(railway, station)
-    display_config = _display_config_from_settings(
-        settings,
-        include_train_layout_settings=False,
-    )
+    display_config = _display_config_from_settings(settings)
 
     with NamedTemporaryFile(suffix=".xlsx", delete=False) as output_file:
         output_path = Path(output_file.name)

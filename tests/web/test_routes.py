@@ -306,21 +306,12 @@ def test_display_config_train_layout_defaults_and_saved_values() -> None:
     assert config.train_upper_row_height == 18.5
     assert config.train_lower_row_height == 24.0
 
-    export_config = routes._display_config_from_settings(
-        saved_settings,
-        include_train_layout_settings=False,
-    )
-    assert export_config.destination_position == defaults.destination_position
-    assert export_config.train_type_position == defaults.train_type_position
-    assert export_config.metadata_order == defaults.metadata_order
-    assert (
-        export_config.train_upper_row_height
-        == defaults.train_upper_row_height
-    )
-    assert (
-        export_config.train_lower_row_height
-        == defaults.train_lower_row_height
-    )
+    export_config = routes._display_config_from_settings(saved_settings)
+    assert export_config.destination_position == "bottom"
+    assert export_config.train_type_position == "bottom"
+    assert export_config.metadata_order == "train_type_first"
+    assert export_config.train_upper_row_height == 18.5
+    assert export_config.train_lower_row_height == 24.0
 
 
 def test_display_config_train_column_width_defaults_and_saved_value() -> None:
@@ -1266,7 +1257,14 @@ def test_excel_export_receives_saved_center_hour_column_mode(
     saved_settings = {
         "display_settings": {
             "hour_column_mode": "center",
-            "train": {"train_column_width": 10.5},
+            "train": {
+                "train_column_width": 10.5,
+                "destination_position": "bottom",
+                "train_type_position": "top",
+                "metadata_order": "train_type_first",
+                "train_upper_row_height": 16.5,
+                "train_lower_row_height": 25.0,
+            },
         }
     }
     exported_configs = []
@@ -1300,6 +1298,11 @@ def test_excel_export_receives_saved_center_hour_column_mode(
     assert len(exported_configs) == 1
     assert exported_configs[0].hour_column_mode == "center"
     assert exported_configs[0].train_column_width == 10.5
+    assert exported_configs[0].destination_position == "bottom"
+    assert exported_configs[0].train_type_position == "top"
+    assert exported_configs[0].metadata_order == "train_type_first"
+    assert exported_configs[0].train_upper_row_height == 16.5
+    assert exported_configs[0].train_lower_row_height == 25.0
 
 
 @pytest.mark.parametrize(
