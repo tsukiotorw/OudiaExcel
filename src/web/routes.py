@@ -52,6 +52,11 @@ _BORDER_STYLES = {
     "double",
 }
 _TRAIN_MIDDLE_ROW_HEIGHT = 18.0
+_ENTRY_FONT_MODE_CHOICES = {
+    "destination": ("independent", "train_type"),
+    "train_type": ("independent", "destination"),
+    "minute": ("independent", "destination", "train_type"),
+}
 _ACTIVE_TAB_IDS = (
     "stations",
     "title",
@@ -67,6 +72,19 @@ def _build_timetable_layout(
     config: TimetableDisplayConfig,
 ) -> dict[str, list[dict]]:
     """Build per-entry display rows and shared per-hour row dimensions."""
+    def entry_font_style(
+        kind: str,
+        train_type_index: int,
+    ) -> dict[str, str | int]:
+        font_name, font_size, font_color = (
+            config.get_entry_font_settings(kind, train_type_index)
+        )
+        return {
+            "font_name": font_name,
+            "font_size": font_size,
+            "font_color": font_color,
+        }
+
     direction_hours = {
         "down": timetable.down,
         "up": timetable.up,
@@ -130,6 +148,7 @@ def _build_timetable_layout(
                                 kind,
                                 config,
                             ),
+                            **entry_font_style(kind, entry.train_type.index),
                             **(
                                 {
                                     "full_name": entry.train_type.name,
@@ -260,6 +279,45 @@ def _apply_station_settings(
 def _validated_color(value: object, default: str) -> str:
     color = str(value or "")
     return color.upper() if re.fullmatch(r"[0-9A-Fa-f]{6}", color) else default
+
+
+def _optional_font_name(value: object) -> str | None:
+    if value is None:
+        return None
+    name = str(value).strip()
+    return name[:100] or None
+
+
+def _optional_font_size(value: object) -> int | None:
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        size = int(value)
+    except (TypeError, ValueError):
+        return None
+    return size if 6 <= size <= 72 else None
+
+
+def _optional_color(value: object) -> str | None:
+    color = str(value or "").strip().lstrip("#")
+    return color.upper() if re.fullmatch(r"[0-9A-Fa-f]{6}", color) else None
+
+
+def _submitted_optional(
+    form_data,
+    saved: dict,
+    key: str,
+    parser,
+) -> str | int | None:
+    if key not in form_data:
+        return parser(saved.get(key))
+
+    submitted = form_data.get(key)
+    if submitted is None or str(submitted).strip() == "":
+        return None
+
+    parsed = parser(submitted)
+    return parsed if parsed is not None else parser(saved.get(key))
 
 
 def _valid_choice(value: object, choices: tuple[str, ...]) -> str | None:
@@ -601,6 +659,35 @@ def _display_config_from_settings(
         train_settings.get("minute_font_name", "源ノ角ゴシック JP")
     )[:100]
     config.minute_font_size = train_settings.get("minute_font_size", 9)
+    for item in ("destination", "train_type"):
+        setattr(
+            config,
+            f"{item}_font_name",
+            _optional_font_name(
+                train_settings.get(f"{item}_font_name")
+            ),
+        )
+        setattr(
+            config,
+            f"{item}_font_size",
+            _optional_font_size(
+                train_settings.get(f"{item}_font_size")
+            ),
+        )
+        setattr(
+            config,
+            f"{item}_font_color",
+            _optional_color(
+                train_settings.get(f"{item}_font_color")
+            ),
+        )
+    for item, choices in _ENTRY_FONT_MODE_CHOICES.items():
+        mode = train_settings.get(f"{item}_font_mode")
+        setattr(
+            config,
+            f"{item}_font_mode",
+            mode if mode in choices else "independent",
+        )
     config.train_font_color = _validated_color(
         train_settings.get("train_font_color"),
         "000000",
@@ -718,9 +805,12 @@ def _display_config_from_settings(
         minute_color_mode = "legend"
 
     config.minute_font_color = (
-        config.legend_font_color
-        if minute_color_mode == "legend"
-        else config.train_font_color
+        _optional_color(train_settings.get("minute_font_color"))
+        or (
+            config.legend_font_color
+            if minute_color_mode == "legend"
+            else config.train_font_color
+        )
     )
 
     try:
@@ -946,6 +1036,13 @@ def _render_page(
         "metadata_font_size": 9,
         "minute_font_name": "源ノ角ゴシック JP",
         "minute_font_size": 9,
+        "destination_font_name": None,
+        "destination_font_size": None,
+        "destination_font_color": None,
+        "train_type_font_name": None,
+        "train_type_font_size": None,
+        "train_type_font_color": None,
+        "minute_font_color": None,
         "train_font_color": "000000",
         "train_fill": "FAFAFA",
         "train_fill_enabled": False,
@@ -963,6 +1060,34 @@ def _render_page(
 
     train_display_settings.update(train_display_defaults)
     train_display_settings.update(saved_train_display)
+    for key in (
+        "destination_font_name",
+        "train_type_font_name",
+    ):
+        train_display_settings[key] = _optional_font_name(
+            train_display_settings.get(key)
+        )
+    for key in (
+        "destination_font_size",
+        "train_type_font_size",
+    ):
+        train_display_settings[key] = _optional_font_size(
+            train_display_settings.get(key)
+        )
+    for key in (
+        "destination_font_color",
+        "train_type_font_color",
+        "minute_font_color",
+    ):
+        train_display_settings[key] = _optional_color(
+            train_display_settings.get(key)
+        )
+    for item, choices in _ENTRY_FONT_MODE_CHOICES.items():
+        mode_key = f"{item}_font_mode"
+        mode = train_display_settings.get(mode_key)
+        train_display_settings[mode_key] = (
+            mode if mode in choices else "independent"
+        )
     train_display_settings.update(
         {
             "train_column_width": display_config.train_column_width,
@@ -1038,11 +1163,14 @@ def _render_page(
     ):
         train_display_settings["train_fill_enabled"] = False
 
-    # 分の文字色を決定
-    train_display_settings["minute_font_color"] = (
-        legend_display_settings["font_color"]
-        if minute_color_mode == "legend"
-        else train_display_settings["train_font_color"]
+    # 分の個別文字色と旧設定からのフォールバック色を分ける
+    train_display_settings["resolved_minute_font_color"] = (
+        train_display_settings["minute_font_color"]
+        or (
+            legend_display_settings["font_color"]
+            if minute_color_mode == "legend"
+            else train_display_settings["train_font_color"]
+        )
     )
 
     # 真偽値を検証
@@ -1650,6 +1778,32 @@ async def save_settings(
         saved_train_display = {}
 
     train_display_settings = {}
+
+    for item, choices in _ENTRY_FONT_MODE_CHOICES.items():
+        key = f"{item}_font_mode"
+        submitted = form_data.get(key)
+        saved = saved_train_display.get(key)
+        train_display_settings[key] = (
+            submitted
+            if submitted in choices
+            else saved if saved in choices else "independent"
+        )
+
+    for key, parser in (
+        ("destination_font_name", _optional_font_name),
+        ("destination_font_size", _optional_font_size),
+        ("destination_font_color", _optional_color),
+        ("train_type_font_name", _optional_font_name),
+        ("train_type_font_size", _optional_font_size),
+        ("train_type_font_color", _optional_color),
+        ("minute_font_color", _optional_color),
+    ):
+        train_display_settings[key] = _submitted_optional(
+            form_data,
+            saved_train_display,
+            key,
+            parser,
+        )
 
     for key, default in (
         ("metadata_font_name", "源ノ角ゴシック JP"),

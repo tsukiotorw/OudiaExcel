@@ -534,6 +534,20 @@ th {
     margin: 0;
 }
 
+.font-color-control {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.font-color-control input[type="color"] {
+    flex: 0 0 48px;
+}
+
+.font-color-control input[type="text"] {
+    flex: 1;
+}
+
 .title-settings input:disabled {
     opacity: 0.4;
 }

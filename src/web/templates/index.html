@@ -919,6 +919,94 @@
                                     value="{{ train_display_settings.metadata_font_size }}"
                                 >
 
+                                <label for="destination_font_name">行先のフォント名</label>
+                                <input
+                                    type="text"
+                                    id="destination_font_name"
+                                    name="destination_font_name"
+                                    value="{{ train_display_settings.destination_font_name or '' }}"
+                                >
+
+                                <label for="destination_font_size">行先のフォントサイズ</label>
+                                <input
+                                    type="number"
+                                    id="destination_font_size"
+                                    name="destination_font_size"
+                                    min="6"
+                                    max="72"
+                                    value="{{ train_display_settings.destination_font_size or '' }}"
+                                >
+
+                                <label for="destination_font_color">行先のフォント色</label>
+                                <div class="font-color-control">
+                                    <input
+                                        type="color"
+                                        id="destination_font_color_picker"
+                                        value="#{{ train_display_settings.destination_font_color or '000000' }}"
+                                        data-color-target="destination_font_color"
+                                        aria-label="行先のフォント色"
+                                    >
+                                    <input
+                                        type="text"
+                                        id="destination_font_color"
+                                        name="destination_font_color"
+                                        value="{{ train_display_settings.destination_font_color or '' }}"
+                                        maxlength="7"
+                                        size="7"
+                                        placeholder="#RRGGBB"
+                                    >
+                                </div>
+
+                                <label for="destination_font_mode">行先のフォント設定方式</label>
+                                <select id="destination_font_mode" name="destination_font_mode">
+                                    <option value="independent" {% if train_display_settings.destination_font_mode == "independent" %}selected{% endif %}>個別設定</option>
+                                    <option value="train_type" {% if train_display_settings.destination_font_mode == "train_type" %}selected{% endif %}>列車種別に合わせる</option>
+                                </select>
+
+                                <label for="train_type_font_name">列車種別のフォント名</label>
+                                <input
+                                    type="text"
+                                    id="train_type_font_name"
+                                    name="train_type_font_name"
+                                    value="{{ train_display_settings.train_type_font_name or '' }}"
+                                >
+
+                                <label for="train_type_font_size">列車種別のフォントサイズ</label>
+                                <input
+                                    type="number"
+                                    id="train_type_font_size"
+                                    name="train_type_font_size"
+                                    min="6"
+                                    max="72"
+                                    value="{{ train_display_settings.train_type_font_size or '' }}"
+                                >
+
+                                <label for="train_type_font_color">列車種別のフォント色</label>
+                                <div class="font-color-control">
+                                    <input
+                                        type="color"
+                                        id="train_type_font_color_picker"
+                                        value="#{{ train_display_settings.train_type_font_color or '000000' }}"
+                                        data-color-target="train_type_font_color"
+                                        aria-label="列車種別のフォント色"
+                                    >
+                                    <input
+                                        type="text"
+                                        id="train_type_font_color"
+                                        name="train_type_font_color"
+                                        value="{{ train_display_settings.train_type_font_color or '' }}"
+                                        maxlength="7"
+                                        size="7"
+                                        placeholder="#RRGGBB"
+                                    >
+                                </div>
+
+                                <label for="train_type_font_mode">列車種別のフォント設定方式</label>
+                                <select id="train_type_font_mode" name="train_type_font_mode">
+                                    <option value="independent" {% if train_display_settings.train_type_font_mode == "independent" %}selected{% endif %}>個別設定</option>
+                                    <option value="destination" {% if train_display_settings.train_type_font_mode == "destination" %}selected{% endif %}>行先に合わせる</option>
+                                </select>
+
                                 <label for="minute_font_name">分のフォント名</label>
                                 <input
                                     type="text"
@@ -936,6 +1024,33 @@
                                     max="72"
                                     value="{{ train_display_settings.minute_font_size }}"
                                 >
+
+                                <label for="minute_font_mode">分のフォント設定方式</label>
+                                <select id="minute_font_mode" name="minute_font_mode">
+                                    <option value="independent" {% if train_display_settings.minute_font_mode == "independent" %}selected{% endif %}>個別設定</option>
+                                    <option value="destination" {% if train_display_settings.minute_font_mode == "destination" %}selected{% endif %}>行先に合わせる</option>
+                                    <option value="train_type" {% if train_display_settings.minute_font_mode == "train_type" %}selected{% endif %}>列車種別に合わせる</option>
+                                </select>
+
+                                <label for="minute_font_color">分の個別フォント色</label>
+                                <div class="font-color-control">
+                                    <input
+                                        type="color"
+                                        id="minute_font_color_picker"
+                                        value="#{{ train_display_settings.minute_font_color or '000000' }}"
+                                        data-color-target="minute_font_color"
+                                        aria-label="分の個別フォント色"
+                                    >
+                                    <input
+                                        type="text"
+                                        id="minute_font_color"
+                                        name="minute_font_color"
+                                        value="{{ train_display_settings.minute_font_color or '' }}"
+                                        maxlength="7"
+                                        size="7"
+                                        placeholder="#RRGGBB"
+                                    >
+                                </div>
 
                                 <label for="train_column_width">列車欄の幅 (Excel列幅)</label>
                                 <input
@@ -1337,8 +1452,8 @@
                                                 data-train-type-index="{{ entry.train_type_index }}"
                                                 data-hour-row-index="{{ row_index }}"
                                                 data-hour-row-count="{{ hour.row_count }}"
-                                                style="grid-row: {{ grid_row.value + row_index }}; grid-column: {{ column_offset + loop.index }}; --train-row-height: {{ hour.row_heights[row_index] }}pt; {% if cell_has_minute %}font-family: '{{ train_display_settings.minute_font_name }}', sans-serif; font-size: {{ train_display_settings.minute_font_size }}px; color: #{{ train_display_settings.minute_font_color }};{% else %}font-family: '{{ train_display_settings.metadata_font_name }}', sans-serif; font-size: {{ train_display_settings.metadata_font_size }}px;{% endif %}"
-                                            >{% for item in row_items %}{% if not loop.first %} {% endif %}{% if item.kind == 'destination' %}<span class="destination">{{ item.value }}</span>{% elif item.kind == 'train_type' %}<span class="train-type" data-train-type-index="{{ entry.train_type_index }}" data-full-name="{{ item.full_name }}" data-short-name="{{ item.short_name or item.full_name }}" style="color: #{{ train_type_colors.get(entry.train_type_index, '000000') }};">{{ item.value }}</span>{% elif item.kind == 'minute' %}{{ "%02d"|format(item.value) }}{% endif %}{% endfor %}</div>
+                                                style="grid-row: {{ grid_row.value + row_index }}; grid-column: {{ column_offset + loop.index }}; --train-row-height: {{ hour.row_heights[row_index] }}pt; {% if cell_has_minute %}font-family: '{{ train_display_settings.minute_font_name }}', sans-serif; font-size: {{ train_display_settings.minute_font_size }}px; color: #{{ train_display_settings.resolved_minute_font_color }};{% else %}font-family: '{{ train_display_settings.metadata_font_name }}', sans-serif; font-size: {{ train_display_settings.metadata_font_size }}px;{% endif %}"
+                                            >{% for item in row_items %}{% if not loop.first %} {% endif %}<span class="{% if item.kind == 'destination' %}destination{% elif item.kind == 'train_type' %}train-type{% else %}minute{% endif %}"{% if item.font_name is defined %} style="font-family: '{{ item.font_name }}', sans-serif; font-size: {{ item.font_size }}px; color: #{{ item.font_color }};"{% elif item.kind == 'train_type' %} style="color: #{{ train_type_colors.get(entry.train_type_index, '000000') }};"{% endif %}{% if item.kind == 'train_type' %} data-train-type-index="{{ entry.train_type_index }}" data-full-name="{{ item.full_name }}" data-short-name="{{ item.short_name or item.full_name }}"{% endif %}>{% if item.kind == 'minute' %}{{ "%02d"|format(item.value) }}{% else %}{{ item.value }}{% endif %}</span>{% endfor %}</div>
                                         {% endfor %}
                                         {% for i in range((center_counts.up if direction == "up" else center_counts.down) - entries|length) %}
                                             <div
@@ -1438,8 +1553,8 @@
                                                 data-direction="{{ direction }}"
                                                 data-hour="{{ hour.hour }}"
                                                 data-train-type-index="{{ entry.train_type_index }}"
-                                                style="{% if cell_has_minute %}font-family: '{{ train_display_settings.minute_font_name }}', sans-serif; font-size: {{ train_display_settings.minute_font_size }}px; color: #{{ train_display_settings.minute_font_color }};{% else %}font-family: '{{ train_display_settings.metadata_font_name }}', sans-serif; font-size: {{ train_display_settings.metadata_font_size }}px;{% endif %}"
-                                            >{% for item in row_items %}{% if not loop.first %} {% endif %}{% if item.kind == 'destination' %}<span class="destination">{{ item.value }}</span>{% elif item.kind == 'train_type' %}<span class="train-type" data-train-type-index="{{ entry.train_type_index }}" data-full-name="{{ item.full_name }}" data-short-name="{{ item.short_name or item.full_name }}" style="color: #{{ train_type_colors.get(entry.train_type_index, '000000') }};">{{ item.value }}</span>{% elif item.kind == 'minute' %}{{ "%02d"|format(item.value) }}{% endif %}{% endfor %}</td>
+                                                style="{% if cell_has_minute %}font-family: '{{ train_display_settings.minute_font_name }}', sans-serif; font-size: {{ train_display_settings.minute_font_size }}px; color: #{{ train_display_settings.resolved_minute_font_color }};{% else %}font-family: '{{ train_display_settings.metadata_font_name }}', sans-serif; font-size: {{ train_display_settings.metadata_font_size }}px;{% endif %}"
+                                            >{% for item in row_items %}{% if not loop.first %} {% endif %}<span class="{% if item.kind == 'destination' %}destination{% elif item.kind == 'train_type' %}train-type{% else %}minute{% endif %}"{% if item.font_name is defined %} style="font-family: '{{ item.font_name }}', sans-serif; font-size: {{ item.font_size }}px; color: #{{ item.font_color }};"{% elif item.kind == 'train_type' %} style="color: #{{ train_type_colors.get(entry.train_type_index, '000000') }};"{% endif %}{% if item.kind == 'train_type' %} data-train-type-index="{{ entry.train_type_index }}" data-full-name="{{ item.full_name }}" data-short-name="{{ item.short_name or item.full_name }}"{% endif %}>{% if item.kind == 'minute' %}{{ "%02d"|format(item.value) }}{% else %}{{ item.value }}{% endif %}</span>{% endfor %}</td>
                                             {% endfor %}
 
                                             {% for i in range(counts.max_count - hour.entries|length) %}
@@ -1739,6 +1854,45 @@
         const metadataFontSize = document.getElementById("metadata_font_size");
         const minuteFontName = document.getElementById("minute_font_name");
         const minuteFontSize = document.getElementById("minute_font_size");
+        const destinationFontName = document.getElementById(
+            "destination_font_name"
+        );
+        const destinationFontSize = document.getElementById(
+            "destination_font_size"
+        );
+        const destinationFontColor = document.getElementById(
+            "destination_font_color"
+        );
+        const destinationFontColorPicker = document.getElementById(
+            "destination_font_color_picker"
+        );
+        const trainTypeFontName = document.getElementById(
+            "train_type_font_name"
+        );
+        const trainTypeFontSize = document.getElementById(
+            "train_type_font_size"
+        );
+        const trainTypeFontColor = document.getElementById(
+            "train_type_font_color"
+        );
+        const trainTypeFontColorPicker = document.getElementById(
+            "train_type_font_color_picker"
+        );
+        const minuteFontColor = document.getElementById(
+            "minute_font_color"
+        );
+        const minuteFontColorPicker = document.getElementById(
+            "minute_font_color_picker"
+        );
+        const destinationFontMode = document.getElementById(
+            "destination_font_mode"
+        );
+        const trainTypeFontMode = document.getElementById(
+            "train_type_font_mode"
+        );
+        const minuteFontMode = document.getElementById(
+            "minute_font_mode"
+        );
         const trainFontColor = document.getElementById("train_font_color");
         const minuteColorMode = document.getElementById("minute_color_mode");
         const legendFontColor = document.getElementById("font_color");
@@ -1822,6 +1976,133 @@
             return selectedFill ? selectedFill.value : "";
         }
 
+        function getFontName(control, fallback) {
+            const value = control ? control.value.trim() : "";
+            return value || fallback;
+        }
+
+        function getFontSize(control, fallback) {
+            const size = control ? Number(control.value) : NaN;
+            return size >= 6 && size <= 72 ? size : fallback;
+        }
+
+        function getColor(control, fallback) {
+            const value = control ? control.value.trim() : "";
+            if (!/^#?[0-9A-Fa-f]{6}$/.test(value)) {
+                return fallback;
+            }
+            return value.startsWith("#") ? value : `#${value}`;
+        }
+
+        function getTrainTypeColor(trainTypeIndex) {
+            if (trainTypeIndex === null || trainTypeIndex === undefined) {
+                return null;
+            }
+            const control = document.querySelector(
+                `input[name="train_type_color_${trainTypeIndex}"]`
+            );
+            return getColor(control, null);
+        }
+
+        function resolveEntryFontSettings(kind, trainTypeIndex, path = []) {
+            const modeControls = {
+                destination: destinationFontMode,
+                train_type: trainTypeFontMode,
+                minute: minuteFontMode,
+            };
+            const allowedModes = {
+                destination: ["independent", "train_type"],
+                train_type: ["independent", "destination"],
+                minute: ["independent", "destination", "train_type"],
+            };
+            const mode = modeControls[kind]
+                ? modeControls[kind].value
+                : "independent";
+
+            if (
+                mode !== "independent" &&
+                allowedModes[kind].includes(mode)
+            ) {
+                if (path.includes(mode)) {
+                    return independentEntryFontSettings(mode, trainTypeIndex);
+                }
+                return resolveEntryFontSettings(
+                    mode,
+                    trainTypeIndex,
+                    [...path, kind]
+                );
+            }
+
+            return independentEntryFontSettings(kind, trainTypeIndex);
+        }
+
+        function independentEntryFontSettings(kind, trainTypeIndex) {
+            let fontName;
+            let fontSize;
+            let fontColor;
+
+            if (kind === "destination") {
+                fontName = getFontName(
+                    destinationFontName,
+                    getFontName(metadataFontName, "源ノ角ゴシック JP")
+                );
+                fontSize = getFontSize(
+                    destinationFontSize,
+                    getFontSize(metadataFontSize, 9)
+                );
+                fontColor = getColor(
+                    destinationFontColor,
+                    getColor(trainFontColor, "#000000")
+                );
+            } else if (kind === "train_type") {
+                fontName = getFontName(
+                    trainTypeFontName,
+                    getFontName(metadataFontName, "源ノ角ゴシック JP")
+                );
+                fontSize = getFontSize(
+                    trainTypeFontSize,
+                    getFontSize(metadataFontSize, 9)
+                );
+                fontColor = getColor(
+                    trainTypeFontColor,
+                    getColor(trainFontColor, "#000000")
+                );
+            } else {
+                fontName = getFontName(
+                    minuteFontName,
+                    "源ノ角ゴシック JP"
+                );
+                fontSize = getFontSize(minuteFontSize, 9);
+                const legacyMinuteColor =
+                    minuteColorMode && minuteColorMode.value === "legend"
+                        ? getColor(legendFontColor, "#000000")
+                        : getColor(trainFontColor, "#000000");
+                fontColor = getColor(
+                    minuteFontColor,
+                    legacyMinuteColor
+                );
+            }
+
+            const trainTypeColor = getTrainTypeColor(trainTypeIndex);
+            if (trainTypeColor) {
+                fontColor = trainTypeColor;
+            }
+
+            return { fontName, fontSize, fontColor };
+        }
+
+        function applyEntryFontStyle(element, kind) {
+            const parent = element.closest("[data-train-type-index]");
+            const trainTypeIndex = parent
+                ? parent.dataset.trainTypeIndex
+                : null;
+            const settings = resolveEntryFontSettings(kind, trainTypeIndex);
+            element.style.fontFamily =
+                `"${settings.fontName}", sans-serif`;
+            element.style.fontSize = `${settings.fontSize}px`;
+            element.style.color = settings.fontColor;
+        }
+
         function updateTrainDisplayPreview() {
             // 列車情報セルのフォントと背景色
             document.querySelectorAll(".train-info-cell").forEach((cell) => {
@@ -1868,24 +2149,14 @@
 
             // 分セルのフォントと文字色
             document.querySelectorAll(".minute-cell").forEach((cell) => {
-                if (minuteFontName) {
-                    cell.style.fontFamily =
-                        `"${minuteFontName.value}", sans-serif`;
-                }
-
-                if (minuteFontSize) {
-                    const size = Number(minuteFontSize.value);
-                    if (size >= 6 && size <= 72) {
-                        cell.style.fontSize = `${size}px`;
-                    }
-                }
-
-                const minuteColor =
-                    minuteColorMode && minuteColorMode.value === "legend"
-                        ? (legendFontColor ? legendFontColor.value : "#000000")
-                        : (trainFontColor ? trainFontColor.value : "#000000");
-
-                cell.style.color = minuteColor;
+                const settings = resolveEntryFontSettings(
+                    "minute",
+                    cell.dataset.trainTypeIndex
+                );
+                cell.style.fontFamily =
+                    `"${settings.fontName}", sans-serif`;
+                cell.style.fontSize = `${settings.fontSize}px`;
+                cell.style.color = settings.fontColor;
 
                 const trainTypeIndex = cell.dataset.trainTypeIndex;
                 const highlightEnabled = trainTypeIndex
@@ -1916,6 +2187,16 @@
                     
             });
 
+            document.querySelectorAll(".destination").forEach((element) => {
+                applyEntryFontStyle(element, "destination");
+            });
+            document.querySelectorAll(".train-type").forEach((element) => {
+                applyEntryFontStyle(element, "train_type");
+            });
+            document.querySelectorAll(".minute").forEach((element) => {
+                applyEntryFontStyle(element, "minute");
+            });
+
             // 列車種別の略称表示
             document.querySelectorAll(".train-type").forEach((element) => {
                 const useShort =
@@ -1940,10 +2221,42 @@
         }
 
         [
+            [destinationFontColorPicker, destinationFontColor],
+            [trainTypeFontColorPicker, trainTypeFontColor],
+            [minuteFontColorPicker, minuteFontColor],
+        ].forEach(([picker, text]) => {
+            if (!picker || !text) {
+                return;
+            }
+            picker.addEventListener("input", () => {
+                text.value = picker.value;
+                updateTrainDisplayPreview();
+            });
+            text.addEventListener("input", () => {
+                const value = text.value.trim();
+                if (/^#?[0-9A-Fa-f]{6}$/.test(value)) {
+                    picker.value = value.startsWith("#")
+                        ? value
+                        : `#${value}`;
+                }
+            });
+        });
+
+        [
             metadataFontName,
             metadataFontSize,
             minuteFontName,
             minuteFontSize,
+            destinationFontName,
+            destinationFontSize,
+            destinationFontColor,
+            trainTypeFontName,
+            trainTypeFontSize,
+            trainTypeFontColor,
+            minuteFontColor,
+            destinationFontMode,
+            trainTypeFontMode,
+            minuteFontMode,
             trainFontColor,
             minuteColorMode,
             legendFontColor,

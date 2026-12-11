@@ -811,6 +811,13 @@ class DisplayConfigDialog(tk.Toplevel):
                 lambda event, selected_item=item:
                     self._update_font_mode_options(selected_item),
             )
+            ttk.Combobox(
+                font_frame,
+                textvariable=self.entry_font_names[item],
+                values=available_fonts,
+                state="readonly",
+                width=28,
+            ).grid(row=row, column=2, padx=4, pady=4)
             ttk.Spinbox(
                 font_frame,
                 from_=6,

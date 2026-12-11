@@ -49,11 +49,31 @@ def _layout_timetable(
 
 
 def _hour_layout(layout_data: dict, direction: str, hour: int = 4) -> dict:
-    return next(
+    hour_data = next(
         item
         for item in layout_data[direction]
         if item["hour"] == hour
     )
+    return {
+        **hour_data,
+        "entries": [
+            {
+                **entry,
+                "rows": [
+                    [
+                        {
+                            key: value
+                            for key, value in item.items()
+                            if key not in {"font_name", "font_size", "font_color"}
+                        }
+                        for item in row
+                    ]
+                    for row in entry["rows"]
+                ],
+            }
+            for entry in hour_data["entries"]
+        ],
+    }
 
 
 def _render_layout_page(
@@ -314,6 +334,102 @@ def test_display_config_train_layout_defaults_and_saved_values() -> None:
     assert export_config.train_lower_row_height == 24.0
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("destination_font_mode", "independent"),
+        ("destination_font_mode", "train_type"),
+        ("train_type_font_mode", "independent"),
+        ("train_type_font_mode", "destination"),
+        ("minute_font_mode", "independent"),
+        ("minute_font_mode", "destination"),
+        ("minute_font_mode", "train_type"),
+    ],
+)
+def test_display_config_restores_entry_font_modes(key: str, value: str) -> None:
+    config = routes._display_config_from_settings(
+        {"display_settings": {"train": {key: value}}}
+    )
+    assert getattr(config, key) == value
+
+
+@pytest.mark.parametrize(
+    "invalid_value",
+    ["unknown", None, [], 1],
+)
+def test_display_config_invalid_entry_font_modes_default_to_independent(
+    invalid_value: object,
+) -> None:
+    config = routes._display_config_from_settings(
+        {
+            "display_settings": {
+                "train": {
+                    "destination_font_mode": invalid_value,
+                    "train_type_font_mode": invalid_value,
+                    "minute_font_mode": invalid_value,
+                }
+            }
+        }
+    )
+    assert config.destination_font_mode == "independent"
+    assert config.train_type_font_mode == "independent"
+    assert config.minute_font_mode == "independent"
+
+
+def test_display_config_restores_individual_entry_fonts() -> None:
+    config = routes._display_config_from_settings(
+        {
+            "display_settings": {
+                "train": {
+                    "destination_font_name": "Destination Font",
+                    "destination_font_size": "8",
+                    "destination_font_color": "#112233",
+                    "train_type_font_name": "Train Type Font",
+                    "train_type_font_size": "12",
+                    "train_type_font_color": "#445566",
+                    "minute_font_color": "#778899",
+                }
+            }
+        }
+    )
+
+    assert config.destination_font_name == "Destination Font"
+    assert config.destination_font_size == 8
+    assert config.destination_font_color == "112233"
+    assert config.train_type_font_name == "Train Type Font"
+    assert config.train_type_font_size == 12
+    assert config.train_type_font_color == "445566"
+    assert config.minute_font_color == "778899"
+
+
+def test_display_config_minute_font_color_falls_back_to_legacy_mode() -> None:
+    config = routes._display_config_from_settings(
+        {
+            "display_settings": {
+                "legend": {"font_color": "ABCDEF"},
+                "train": {
+                    "minute_color_mode": "legend",
+                    "minute_font_color": "",
+                },
+            }
+        }
+    )
+    assert config.minute_font_color == "ABCDEF"
+
+    config = routes._display_config_from_settings(
+        {
+            "display_settings": {
+                "train": {
+                    "minute_color_mode": "custom",
+                    "train_font_color": "123456",
+                    "minute_font_color": "",
+                },
+            }
+        }
+    )
+    assert config.minute_font_color == "123456"
+
+
 def test_display_config_train_column_width_defaults_and_saved_value() -> None:
     defaults = TimetableDisplayConfig()
     assert defaults.train_column_width == 7.0
@@ -336,6 +452,74 @@ def test_display_config_invalid_train_column_width_uses_default(
         {"display_settings": {"train": {"train_column_width": value}}}
     )
     assert config.train_column_width == 7.0
+
+
+def test_timetable_layout_uses_resolved_entry_font_modes() -> None:
+    timetable = _layout_timetable(down_entries=[_layout_entry()])
+    config = TimetableDisplayConfig(
+        destination_font_name="Destination Font",
+        destination_font_size=8,
+        destination_font_color="111111",
+        train_type_font_name="Train Type Font",
+        train_type_font_size=12,
+        train_type_font_color="222222",
+        minute_font_name="Minute Font",
+        minute_font_size=10,
+        minute_font_color="333333",
+        train_type_font_mode="destination",
+        minute_font_mode="train_type",
+    )
+
+    layout = routes._build_timetable_layout(timetable, config)
+    rows = layout["down"][0]["entries"][0]["rows"]
+    items = {item["kind"]: item for row in rows for item in row}
+
+    assert (
+        items["train_type"]["font_name"],
+        items["train_type"]["font_size"],
+        items["train_type"]["font_color"],
+    ) == ("Destination Font", 8, "111111")
+    assert (
+        items["minute"]["font_name"],
+        items["minute"]["font_size"],
+        items["minute"]["font_color"],
+    ) == ("Destination Font", 8, "111111")
+
+
+def test_timetable_layout_applies_independent_entry_fonts_and_type_color() -> None:
+    timetable = _layout_timetable(down_entries=[_layout_entry()])
+    config = TimetableDisplayConfig(
+        train_type_colors={0: "ABCDEF"},
+        destination_font_name="Destination Font",
+        destination_font_size=8,
+        destination_font_color="111111",
+        train_type_font_name="Train Type Font",
+        train_type_font_size=12,
+        train_type_font_color="222222",
+        minute_font_name="Minute Font",
+        minute_font_size=10,
+        minute_font_color="333333",
+    )
+
+    layout = routes._build_timetable_layout(timetable, config)
+    rows = layout["down"][0]["entries"][0]["rows"]
+    items = {item["kind"]: item for row in rows for item in row}
+
+    assert (
+        items["destination"]["font_name"],
+        items["destination"]["font_size"],
+        items["destination"]["font_color"],
+    ) == ("Destination Font", 8, "ABCDEF")
+    assert (
+        items["train_type"]["font_name"],
+        items["train_type"]["font_size"],
+        items["train_type"]["font_color"],
+    ) == ("Train Type Font", 12, "ABCDEF")
+    assert (
+        items["minute"]["font_name"],
+        items["minute"]["font_size"],
+        items["minute"]["font_color"],
+    ) == ("Minute Font", 10, "ABCDEF")
 
 
 def test_timetable_layout_builds_top_metadata_in_configured_order() -> None:
@@ -796,7 +980,7 @@ def test_timetable_layout_renders_empty_hours_and_destination_aliases(
     )
     assert 'class="destination"' not in no_mark_cell
     assert ">D1</span>" in aliased_table
-    assert ">08</td>" in aliased_table
+    assert re.search(r'class="minute"[^>]*>08</span></td>', aliased_table)
 
 
 def test_timetable_layout_renders_configured_pt_heights_and_save_notice(
@@ -1259,6 +1443,16 @@ def test_excel_export_receives_saved_center_hour_column_mode(
             "hour_column_mode": "center",
             "train": {
                 "train_column_width": 10.5,
+                "destination_font_name": "Saved Destination",
+                "destination_font_size": 8,
+                "destination_font_color": "112233",
+                "train_type_font_name": "Saved Train Type",
+                "train_type_font_size": 12,
+                "train_type_font_color": "445566",
+                "minute_font_color": "778899",
+                "destination_font_mode": "train_type",
+                "train_type_font_mode": "destination",
+                "minute_font_mode": "train_type",
                 "destination_position": "bottom",
                 "train_type_position": "top",
                 "metadata_order": "train_type_first",
@@ -1298,9 +1492,19 @@ def test_excel_export_receives_saved_center_hour_column_mode(
     assert len(exported_configs) == 1
     assert exported_configs[0].hour_column_mode == "center"
     assert exported_configs[0].train_column_width == 10.5
+    assert exported_configs[0].destination_font_name == "Saved Destination"
+    assert exported_configs[0].destination_font_size == 8
+    assert exported_configs[0].destination_font_color == "112233"
+    assert exported_configs[0].train_type_font_name == "Saved Train Type"
+    assert exported_configs[0].train_type_font_size == 12
+    assert exported_configs[0].train_type_font_color == "445566"
+    assert exported_configs[0].minute_font_color == "778899"
     assert exported_configs[0].destination_position == "bottom"
     assert exported_configs[0].train_type_position == "top"
     assert exported_configs[0].metadata_order == "train_type_first"
+    assert exported_configs[0].destination_font_mode == "train_type"
+    assert exported_configs[0].train_type_font_mode == "destination"
+    assert exported_configs[0].minute_font_mode == "train_type"
     assert exported_configs[0].train_upper_row_height == 16.5
     assert exported_configs[0].train_lower_row_height == 25.0
 
@@ -1392,6 +1596,138 @@ def test_settings_save_and_render_train_font_names(
             rf'name="{key}"[^>]*value="{re.escape(expected)}"',
             response.text,
         )
+
+
+def test_settings_save_and_render_individual_entry_fonts(
+    parsed_railway,
+    monkeypatch,
+) -> None:
+    railway_id = "individual-font-test"
+    file_key = "individual-font-file"
+    saved_settings = {"display_settings": {"train": {}}}
+    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
+    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    monkeypatch.setattr(
+        routes,
+        "load_station_settings",
+        lambda _session_id, _file_key: saved_settings,
+    )
+
+    def save_settings(**kwargs) -> None:
+        saved_settings.update(kwargs)
+
+    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    response = TestClient(app).post(
+        "/settings",
+        data={
+            "railway_id": railway_id,
+            "station_index": str(parsed_railway.stations[0].index),
+            "destination_font_name": "  Destination Font  ",
+            "destination_font_size": "8",
+            "destination_font_color": "#112233",
+            "train_type_font_name": "  Train Type Font  ",
+            "train_type_font_size": "12",
+            "train_type_font_color": "#445566",
+            "minute_font_color": "#778899",
+        },
+    )
+
+    assert response.status_code == 200
+    train_settings = saved_settings["display_settings"]["train"]
+    assert train_settings["destination_font_name"] == "Destination Font"
+    assert train_settings["destination_font_size"] == 8
+    assert train_settings["destination_font_color"] == "112233"
+    assert train_settings["train_type_font_name"] == "Train Type Font"
+    assert train_settings["train_type_font_size"] == 12
+    assert train_settings["train_type_font_color"] == "445566"
+    assert train_settings["minute_font_color"] == "778899"
+
+    for key in (
+        "destination_font_name",
+        "destination_font_size",
+        "destination_font_color",
+        "train_type_font_name",
+        "train_type_font_size",
+        "train_type_font_color",
+        "minute_font_color",
+    ):
+        assert f'name="{key}"' in response.text
+    assert "function resolveEntryFontSettings" in response.text
+    assert "function applyEntryFontStyle" in response.text
+
+    config = routes._display_config_from_settings(saved_settings)
+    assert config.destination_font_name == "Destination Font"
+    assert config.destination_font_size == 8
+    assert config.destination_font_color == "112233"
+    assert config.train_type_font_name == "Train Type Font"
+    assert config.train_type_font_size == 12
+    assert config.train_type_font_color == "445566"
+    assert config.minute_font_color == "778899"
+
+
+def test_settings_individual_fonts_preserve_missing_and_clear_empty(
+    parsed_railway,
+    monkeypatch,
+) -> None:
+    railway_id = "individual-font-clear-test"
+    file_key = "individual-font-clear-file"
+    saved_settings = {
+        "display_settings": {
+            "train": {
+                "destination_font_name": "Saved Destination",
+                "destination_font_size": 9,
+                "destination_font_color": "112233",
+                "train_type_font_name": "Saved Train Type",
+                "train_type_font_size": 11,
+                "train_type_font_color": "445566",
+                "minute_font_color": "778899",
+            }
+        }
+    }
+    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
+    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    monkeypatch.setattr(
+        routes,
+        "load_station_settings",
+        lambda _session_id, _file_key: saved_settings,
+    )
+
+    def save_settings(**kwargs) -> None:
+        saved_settings.update(kwargs)
+
+    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    response = TestClient(app).post(
+        "/settings",
+        data={
+            "railway_id": railway_id,
+            "station_index": str(parsed_railway.stations[0].index),
+            "destination_font_name": "",
+            "destination_font_size": "not-a-number",
+            "destination_font_color": "",
+            "train_type_font_size": "",
+            "train_type_font_color": "not-a-color",
+            "minute_font_color": "",
+        },
+    )
+
+    assert response.status_code == 200
+    train_settings = saved_settings["display_settings"]["train"]
+    assert train_settings["destination_font_name"] is None
+    assert train_settings["destination_font_size"] == 9
+    assert train_settings["destination_font_color"] is None
+    assert train_settings["train_type_font_name"] == "Saved Train Type"
+    assert train_settings["train_type_font_size"] is None
+    assert train_settings["train_type_font_color"] == "445566"
+    assert train_settings["minute_font_color"] is None
+
+    config = routes._display_config_from_settings(saved_settings)
+    assert config.destination_font_name is None
+    assert config.destination_font_size == 9
+    assert config.destination_font_color is None
+    assert config.train_type_font_name == "Saved Train Type"
+    assert config.train_type_font_size is None
+    assert config.train_type_font_color == "445566"
+    assert config.minute_font_color == "000000"
 
 
 def test_settings_save_new_display_controls(
@@ -1510,6 +1846,9 @@ def test_settings_save_and_restore_train_layout_settings(
         "display_settings": {
             "train": {
                 "metadata_font_name": "Saved Metadata Font",
+                "destination_font_mode": "independent",
+                "train_type_font_mode": "destination",
+                "minute_font_mode": "train_type",
                 "destination_position": "top",
                 "train_type_position": "top",
                 "metadata_order": "destination_first",
@@ -1538,6 +1877,8 @@ def test_settings_save_and_restore_train_layout_settings(
             "destination_position": "bottom",
             "train_type_position": "top",
             "metadata_order": "train_type_first",
+            "destination_font_mode": "train_type",
+            "train_type_font_mode": "invalid-mode",
             "train_upper_row_height": "12",
             "train_lower_row_height": "12.5",
         },
@@ -1548,6 +1889,9 @@ def test_settings_save_and_restore_train_layout_settings(
     assert train_settings["destination_position"] == "bottom"
     assert train_settings["train_type_position"] == "top"
     assert train_settings["metadata_order"] == "train_type_first"
+    assert train_settings["destination_font_mode"] == "train_type"
+    assert train_settings["train_type_font_mode"] == "destination"
+    assert train_settings["minute_font_mode"] == "train_type"
     assert train_settings["train_upper_row_height"] == 12.0
     assert train_settings["train_lower_row_height"] == 12.5
     assert train_settings["metadata_font_name"] == "Saved Metadata Font"
@@ -1558,6 +1902,24 @@ def test_settings_save_and_restore_train_layout_settings(
     assert re.search(
         r'<option value="train_type_first" selected>',
         response.text,
+    )
+    assert re.search(
+        r'<select id="minute_font_mode"[^>]*>.*?'
+        r'<option value="train_type" selected>',
+        response.text,
+        re.DOTALL,
+    )
+    assert re.search(
+        r'<select id="destination_font_mode"[^>]*>.*?'
+        r'<option value="train_type" selected>',
+        response.text,
+        re.DOTALL,
+    )
+    assert re.search(
+        r'<select id="train_type_font_mode"[^>]*>.*?'
+        r'<option value="destination" selected>',
+        response.text,
+        re.DOTALL,
     )
     assert re.search(
         r'name="train_upper_row_height"[^>]*value="12.0"',
@@ -1572,6 +1934,9 @@ def test_settings_save_and_restore_train_layout_settings(
     assert restored.destination_position == "bottom"
     assert restored.train_type_position == "top"
     assert restored.metadata_order == "train_type_first"
+    assert restored.destination_font_mode == "train_type"
+    assert restored.train_type_font_mode == "destination"
+    assert restored.minute_font_mode == "train_type"
     assert restored.train_upper_row_height == 12.0
     assert restored.train_lower_row_height == 12.5
 
