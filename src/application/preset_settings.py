@@ -340,7 +340,7 @@ def apply_official_preset(
     merged_config = asdict(current_config)
     preset_config = asdict(preset.config)
 
-    # 列車種別依存の4項目以外をプリセットの値で更新する。
+    # 列車種別インデックスに依存し、別のダイヤでは意味がずれる6項目を保持し、それ以外をプリセットの値で更新する。
     for name, value in preset_config.items():
         if name not in _TRAIN_TYPE_CONFIG_FIELDS:
             merged_config[name] = value

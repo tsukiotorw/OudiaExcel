@@ -113,6 +113,8 @@ def test_apply_official_preset_preserves_train_type_settings() -> None:
         train_type_fills={0: "FFFF00"},
         train_type_visible={0: False, 1: True},
         train_type_column_visible={0: True, 1: False},
+        train_type_minute_highlight_enabled={0: True, 1: False},
+        train_type_minute_highlight_fills={0: "FFF2CC", 1: "E2F0D9"},
     )
 
     preset_config = TimetableDisplayConfig(
@@ -122,6 +124,8 @@ def test_apply_official_preset_preserves_train_type_settings() -> None:
         train_type_fills={},
         train_type_visible={},
         train_type_column_visible={},
+        train_type_minute_highlight_enabled={},
+        train_type_minute_highlight_fills={},
     )
 
     preset = Preset(
@@ -140,11 +144,19 @@ def test_apply_official_preset_preserves_train_type_settings() -> None:
     assert result.show_destination is True
     assert result.title_font_size == 20
 
-    # 列車種別依存の4項目は現在の設定を維持する。
+    # 列車種別インデックスに依存する6項目は現在の設定を維持する。
     assert result.train_type_colors == {0: "FF0000", 1: "00FF00"}
     assert result.train_type_fills == {0: "FFFF00"}
     assert result.train_type_visible == {0: False, 1: True}
     assert result.train_type_column_visible == {0: True, 1: False}
+    assert result.train_type_minute_highlight_enabled == {
+        0: True,
+        1: False,
+    }
+    assert result.train_type_minute_highlight_fills == {
+        0: "FFF2CC",
+        1: "E2F0D9",
+    }
 
     # 元の設定オブジェクトは変更されない。
     assert current_config.show_destination is False
@@ -152,6 +164,43 @@ def test_apply_official_preset_preserves_train_type_settings() -> None:
         0: "FF0000",
         1: "00FF00",
     }
+
+
+def test_apply_official_preset_preserves_all_train_type_indexed_fields() -> None:
+    current_config = TimetableDisplayConfig(
+        train_type_colors={2: "AA0000"},
+        train_type_fills={2: "AABBCC"},
+        train_type_visible={2: False},
+        train_type_column_visible={2: True},
+        train_type_minute_highlight_enabled={2: True},
+        train_type_minute_highlight_fills={2: "DDEEFF"},
+    )
+    preset_config = TimetableDisplayConfig(
+        title_font_name="Preset Font",
+        title_border=BorderConfig(
+            top=BorderSideConfig(True, "123456", "medium"),
+        ),
+        hour_column_mode="center",
+        train_type_colors={2: "000000"},
+        train_type_fills={2: "FFFFFF"},
+        train_type_visible={2: True},
+        train_type_column_visible={2: False},
+        train_type_minute_highlight_enabled={2: False},
+        train_type_minute_highlight_fills={2: "000000"},
+    )
+    preset = Preset("official-six-fields", "公式6項目", None, preset_config)
+
+    result = preset_settings.apply_official_preset(current_config, preset)
+
+    assert result.train_type_colors == {2: "AA0000"}
+    assert result.train_type_fills == {2: "AABBCC"}
+    assert result.train_type_visible == {2: False}
+    assert result.train_type_column_visible == {2: True}
+    assert result.train_type_minute_highlight_enabled == {2: True}
+    assert result.train_type_minute_highlight_fills == {2: "DDEEFF"}
+    assert result.title_font_name == "Preset Font"
+    assert result.title_border == preset_config.title_border
+    assert result.hour_column_mode == "center"
     
 
 def test_load_official_presets_from_one_file(
