@@ -1,194 +1,298 @@
 # TimetableDisplayConfig 設定項目一覧
 
+最終更新：2026年12月（差分調査に基づく更新。基準コミット `d5bcbc5`）
+
 ## 1. 目的
 
 OuDiaExcelの駅時刻表表示設定を管理する `TimetableDisplayConfig` について、設定項目とその内容を整理する。
 
-本ドキュメントは、今後実装する表示設定プリセット機能の設計資料として使用する。
-
-各設定項目について、以下の情報を記録する。
-
-- Pythonのフィールド名
-- 日本語名称
-- 設定内容
-- デフォルト値
-- データ型
+本ドキュメントは、表示設定プリセット機能（Step4）の設計資料として使用する。
 
 ## 2. 基本方針
 
 - Pythonのフィールド名は変更しない。
 - 日本語名称は、設定項目の意味を人間が理解しやすくするために使用する。
-- 本一覧はプリセット機能の設計・実装時の基礎資料とする。
-- 公式プリセットへの採用・除外は、別途分類作業で決定する。
+- 本一覧の「現行」の項目は、`dataclasses.fields(TimetableDisplayConfig)` の実測（全76フィールド）に基づく。
+- Web版のみに存在する項目は、現行フィールドと区別し、3.11「新規追加予定項目」に記載する。
 - 設定値や既存の動作仕様は、本ドキュメントでは変更しない。
+- 「`None`の意味」列は、Windowsプレビューを基準に項目ごとに定義する（手順3で記入）。それまでは「手順3」と記す。`None`を取らない項目は「―」と記す。
+
+### 列の定義
+
+| 列 | 内容 |
+|---|---|
+| フィールド名（日本語名称） | Pythonフィールド名と日本語名称 |
+| 型 | 実際の型（実測） |
+| デフォルト | 実際の既定値（実測）。`factory:X` は `default_factory=X` |
+| 分類 | デザイン／ダイヤ固有／要検討 |
+| プリセット | 対象／対象外（v2での方針。対象外は適用時に現在値を保持） |
+| 参照・依存 | フォールバック元、モードで参照する項目 |
+| `None`の意味 | 手順3で記入 |
+| 備考 | 未使用、旧互換、ダイアログ・Webの状況 |
 
 ## 3. 設定項目一覧
 
-### 3.1 列車種別ごとの設定
+### 3.1 列車種別ごとの設定（種別インデックスをキーとする6項目）
 
-| Pythonフィールド名 | 日本語名称 | 設定内容 | デフォルト値 |
-|---|---|---|---|
-| `train_type_colors` | 列車種別の文字色 | 列車種別ごとの文字色 | `{}` |
-| `train_type_fills` | 列車種別の背景色 | 列車種別ごとの背景色 | `{}` |
-| `train_type_visible` | 列車種別の表示有無 | 列車種別を表示するか | `{}` |
-| `train_type_column_visible` | 列車欄の列車種別表示有無 | 列車欄に列車種別を表示するか | `{}` |
+キーは列車種別の**インデックス**（`dict[int, …]`）。`.oud2`内の並び順に依存するため、別のダイヤへ適用すると意味がずれる。公式・ユーザーを問わず、プリセット適用の対象外とする（確定）。
+
+| フィールド名（日本語名称） | 型 | デフォルト | 分類 | プリセット | 参照・依存 | `None`の意味 | 備考 |
+|---|---|---|---|---|---|---|---|
+| `train_type_colors`（列車種別の文字色） | `dict[int, str]` | `factory:dict` | ダイヤ固有 | 対象外 | `get_train_type_color`。各フォント解決の最後に上書き | ― | Webは`train_type_colors`（キーは文字列で保存、復元時に整数化） |
+| `train_type_fills`（列車種別の背景色） | `dict[int, str]` | `factory:dict` | ダイヤ固有 | 対象外 | `get_entry_fill`より優先される箇所あり | ― | |
+| `train_type_visible`（列車種別の凡例表示） | `dict[int, bool]` | `factory:dict` | ダイヤ固有 | 対象外 | 凡例の対象種別 | ― | 旧名称「表示有無」は不正確。Web名は`train_type_legend_visible` |
+| `train_type_column_visible`（列車欄の列車種別表示） | `dict[int, bool]` | `factory:dict` | ダイヤ固有 | 対象外 | `display_layout.py`のレイアウト決定 | ― | |
+| `train_type_minute_highlight_enabled`（分強調の有効・無効） | `dict[int, bool]` | `factory:dict` | ダイヤ固有 | 対象外 | `get_train_type_minute_highlight_fill` | ― | **旧資料に記載なし（追加）** |
+| `train_type_minute_highlight_fills`（分強調の背景色） | `dict[int, str]` | `factory:dict` | ダイヤ固有 | 対象外 | `get_train_type_minute_highlight_fill` | ― | **旧資料に記載なし（追加）** |
 
 ### 3.2 列車欄の表示位置・表示方式
 
-| Pythonフィールド名 | 日本語名称 | 設定内容 | デフォルト値 |
-|---|---|---|---|
-| `destination_position` | 行先の表示位置 | 行先を上下どちらに配置するか | `"top"` |
-| `train_type_position` | 列車種別の表示位置 | 列車種別を上下どちらに配置するか | `"top"` |
-| `metadata_order` | 行先・列車種別の表示順 | 行先と列車種別の配置順 | `"destination_first"` |
-| `hour_column_mode` | 時刻欄の表示方式 | 時刻欄の配置方式 | `"separate"` |
-| `striped_train_fill` | 列車欄の交互背景色 | 時間帯によって背景色を交互にするか | `True` |
+| フィールド名（日本語名称） | 型 | デフォルト | 分類 | プリセット | 参照・依存 | `None`の意味 | 備考 |
+|---|---|---|---|---|---|---|---|
+| `destination_position`（行先の表示位置） | `str` | `"top"` | デザイン | 対象 | `top`／`bottom` | ― | |
+| `train_type_position`（列車種別の表示位置） | `str` | `"top"` | デザイン | 対象 | `top`／`bottom` | ― | |
+| `metadata_order`（行先・列車種別の表示順） | `str` | `"destination_first"` | デザイン | 対象 | `destination_first`／`train_type_first` | ― | |
+| `hour_column_mode`（時刻欄の表示方式） | `str` | `"separate"` | デザイン | 対象 | `separate`／`center` | ― | |
+| `striped_train_fill`（列車欄の交互背景色の適用先） | `str` | `"both"` | デザイン | 対象 | `none`／`both`／`metadata`／`minute`。`is_striped_train_fill_for_metadata`／`_for_minute`で適用先を判定 | ― | **旧資料は`bool`／`True`（誤り）**。旧bool値は読み込み時に文字列へ正規化される |
 
 ### 3.3 罫線設定
 
-| Pythonフィールド名 | 日本語名称 | 設定内容 | デフォルト値 |
-|---|---|---|---|
-| `title_border` | タイトルの罫線 | タイトル部分の上下左右の罫線 | `BorderConfig()` |
-| `header_border` | ヘッダーの罫線 | ヘッダー部分の上下左右の罫線 | `BorderConfig()` |
-| `hour_border` | 時刻欄の罫線 | 時刻欄の上下左右の罫線 | `BorderConfig()` |
-| `train_border` | 列車欄の罫線 | 列車欄の上下左右の罫線 | `BorderConfig()` |
-| `train_separator` | 列車欄の区切り罫線 | 列車欄の区切り線 | `BorderSideConfig()` |
-| `legend_border` | 凡例の罫線 | 凡例部分の上下左右の罫線 | `BorderConfig()` |
+| フィールド名（日本語名称） | 型 | デフォルト | 分類 | プリセット | 参照・依存 | `None`の意味 | 備考 |
+|---|---|---|---|---|---|---|---|
+| `title_border`（タイトルの罫線） | `BorderConfig` | `factory:BorderConfig` | デザイン | 対象 | | ― | |
+| `header_border`（ヘッダーの罫線） | `BorderConfig` | `factory:BorderConfig` | デザイン | 対象 | | ― | |
+| `hour_border`（時刻欄の罫線） | `BorderConfig` | `factory:BorderConfig` | デザイン | 対象 | | ― | |
+| `train_border`（列車欄の罫線） | `BorderConfig` | `factory:BorderConfig` | デザイン | 対象 | | ― | |
+| `train_separator`（列車欄の区切り罫線） | `BorderSideConfig` | `factory:BorderSideConfig` | デザイン | 対象 | | ― | Webでは`train_minute_border`（分欄上側罫線）から変換 |
+| `legend_border`（凡例の罫線） | `BorderConfig` | `factory:BorderConfig` | デザイン | 対象 | | ― | |
 
 #### BorderConfig の内部設定
 
-罫線の上下左右それぞれに `BorderSideConfig` を持つ。
-
-| Pythonフィールド名 | 日本語名称 | 設定内容 |
-|---|---|---|
-| `top` | 上罫線 | 上側の罫線 |
-| `bottom` | 下罫線 | 下側の罫線 |
-| `left` | 左罫線 | 左側の罫線 |
-| `right` | 右罫線 | 右側の罫線 |
+| フィールド名 | 型 | デフォルト | 備考 |
+|---|---|---|---|
+| `top`（上罫線） | `BorderSideConfig` | `factory:BorderSideConfig` | |
+| `bottom`（下罫線） | `BorderSideConfig` | `factory:BorderSideConfig` | |
+| `left`（左罫線） | `BorderSideConfig` | `factory:BorderSideConfig` | |
+| `right`（右罫線） | `BorderSideConfig` | `factory:BorderSideConfig` | |
 
 #### BorderSideConfig の内部設定
 
-| Pythonフィールド名 | 日本語名称 | 型 | デフォルト値 | 設定内容 |
-|---|---|---|---|---|
-| `enabled` | 罫線の有効・無効 | `bool` | `False` | その罫線を表示するか |
-| `color` | 罫線の色 | `str` | `"000000"` | 罫線の色 |
-| `style` | 罫線の種類 | `str` | `"thin"` | 細線などの罫線スタイル |
+| フィールド名 | 型 | デフォルト | 設定内容 |
+|---|---|---|---|
+| `enabled`（罫線の有効・無効） | `bool` | `False` | その罫線を表示するか |
+| `color`（罫線の色） | `str` | `"000000"` | 罫線の色 |
+| `style`（罫線の種類） | `str` | `"thin"` | 罫線スタイル |
 
 ### 3.4 タイトル設定
 
-| Pythonフィールド名 | 日本語名称 | 型 | デフォルト値 | 設定内容 |
-|---|---|---|---|---|
-| `title_fill` | タイトルの背景色 | `str \| None` | `None` | タイトル部分の塗りつぶし色 |
-| `title_font_color` | タイトルの文字色 | `str` | `"000000"` | タイトル文字の色 |
-| `title_font_name` | タイトルのフォント | `str` | `"源ノ角ゴシック JP"` | タイトル文字のフォント |
-| `title_font_size` | タイトルの文字サイズ | `int` | `14` | タイトル文字の大きさ |
+| フィールド名（日本語名称） | 型 | デフォルト | 分類 | プリセット | 参照・依存 | `None`の意味 | 備考 |
+|---|---|---|---|---|---|---|---|
+| `title_fill`（タイトルの背景色） | `str \| None` | `None` | デザイン | 対象 | | 手順3 | プレビューは白で補う（確認済）。Excelは塗りなし、Webは黒（食い違い） |
+| `title_font_color`（タイトルの文字色） | `str` | `"000000"` | デザイン | 対象 | | ― | |
+| `title_font_name`（タイトルのフォント） | `str` | `"源ノ角ゴシック JP"` | デザイン | 対象 | | ― | |
+| `title_font_size`（タイトルの文字サイズ） | `int` | `14` | デザイン | 対象 | | ― | ダイアログは6〜72。保存・復元では範囲検証なし |
 
 ### 3.5 ヘッダー設定
 
-| Pythonフィールド名 | 日本語名称 | 型 | デフォルト値 | 設定内容 |
-|---|---|---|---|---|
-| `up_header_text` | 上りヘッダー文字列 | `str` | `"上り"` | 上り方向のヘッダーに表示する文字列 |
-| `down_header_text` | 下りヘッダー文字列 | `str` | `"下り"` | 下り方向のヘッダーに表示する文字列 |
-| `header_fill` | ヘッダーの背景色 | `str \| None` | `None` | ヘッダー部分の塗りつぶし色 |
-| `header_font_color` | ヘッダーの文字色 | `str` | `"FAFAFA"` | ヘッダー文字の色 |
-| `header_font_name` | ヘッダーのフォント | `str` | `"源ノ角ゴシック JP Heavy"` | ヘッダー文字のフォント |
-| `header_font_size` | ヘッダーの文字サイズ | `int` | `12` | ヘッダー文字の大きさ |
+| フィールド名（日本語名称） | 型 | デフォルト | 分類 | プリセット | 参照・依存 | `None`の意味 | 備考 |
+|---|---|---|---|---|---|---|---|
+| `up_header_text`（上りヘッダー文字列） | `str` | `"上り"` | デザイン | 対象 | | ― | |
+| `down_header_text`（下りヘッダー文字列） | `str` | `"下り"` | デザイン | 対象 | | ― | |
+| `header_fill`（ヘッダーの背景色・共通） | `str \| None` | `None` | デザイン | 対象 | 方向別色が未設定のとき使用 | 手順3 | プレビューは方向別→共通→`D9EAD3`の順で補う。Excelは塗りなし |
+| `up_header_fill`（上りヘッダーの背景色） | `str \| None` | `None` | デザイン | 対象 | 設定されていれば`header_fill`より優先 | 手順3 | **旧資料に記載なし（追加）** |
+| `down_header_fill`（下りヘッダーの背景色） | `str \| None` | `None` | デザイン | 対象 | 同上 | 手順3 | **旧資料に記載なし（追加）** |
+| `header_font_color`（ヘッダーの文字色） | `str` | `"FAFAFA"` | デザイン | 対象 | | ― | 背景が塗りなしだとコントラストが低い可能性（未確認） |
+| `header_font_name`（ヘッダーのフォント） | `str` | `"源ノ角ゴシック JP Heavy"` | デザイン | 対象 | | ― | |
+| `header_font_size`（ヘッダーの文字サイズ） | `int` | `12` | デザイン | 対象 | | ― | |
 
 ### 3.6 時刻表本体の設定
 
-| Pythonフィールド名 | 日本語名称 | 型 | デフォルト値 | 設定内容 |
-|---|---|---|---|---|
-| `timetable_fill` | 時刻表の基本背景色 | `str` | `"FAFAFA"` | 時刻表本体の基本色 |
-| `timetable_alt_fill` | 時刻表の交互背景色 | `str` | `"C8E6C9"` | 交互表示に使用する背景色 |
-| `timetable_border_color` | 時刻表の標準罫線色 | `str` | `"FAFAFA"` | 時刻表本体の標準罫線色 |
-| `timetable_border_width` | 時刻表の標準罫線幅 | `str` | `"thin"` | 時刻表本体の標準罫線幅 |
+| フィールド名（日本語名称） | 型 | デフォルト | 分類 | プリセット | 参照・依存 | `None`の意味 | 備考 |
+|---|---|---|---|---|---|---|---|
+| `timetable_fill`（時刻表の基本背景色・共通） | `str` | `"FAFAFA"` | デザイン | 対象 | 上り背景のフォールバック（`get_up_timetable_fill`） | ― | 旧共通値。ダイアログに入力欄なし。Webに入力経路なし |
+| `timetable_alt_fill`（時刻表の交互背景色・共通） | `str` | `"C8E6C9"` | デザイン | 対象 | 同上 | ― | 同上 |
+| `up_timetable_fill`（上り基本背景色） | `str` | `"FAFAFA"` | デザイン | 対象 | 既定値と異なるときのみ専用値が優先 | ― | **旧資料に記載なし（追加）**。既定値と同値の指定は共通値と区別できない |
+| `up_timetable_alt_fill`（上り交互背景色） | `str` | `"C8E6C9"` | デザイン | 対象 | 同上 | ― | **旧資料に記載なし（追加）** |
+| `down_timetable_fill`（下り基本背景色） | `str` | `"FAFAFA"` | デザイン | 対象 | `get_entry_fill`が直接参照（共通値にはフォールバックしない） | ― | **旧資料に記載なし（追加）**。上りと下りで非対称 |
+| `down_timetable_alt_fill`（下り交互背景色） | `str` | `"C8E6C9"` | デザイン | 対象 | 同上 | ― | **旧資料に記載なし（追加）** |
+| `timetable_border_color`（時刻表の標準罫線色） | `str` | `"FAFAFA"` | デザイン（用途未確認） | 対象 | | ― | ダイアログ・プレビュー・Excel・Webの調査対象コードから参照が見つかっていない（リポジトリ全体での使用有無は未確認）。削除せず保持する |
+| `timetable_border_width`（時刻表の標準罫線幅） | `str` | `"thin"` | デザイン（用途未確認） | 対象 | | ― | 同上 |
 
 ### 3.7 時刻欄の設定
 
-| Pythonフィールド名 | 日本語名称 | 型 | デフォルト値 | 設定内容 |
-|---|---|---|---|---|
-| `hour_fill` | 時刻欄の背景色 | `str \| None` | `None` | 時刻欄の塗りつぶし色 |
-| `hour_font_color` | 時刻欄の文字色 | `str` | `"000000"` | 時刻の文字色 |
-| `hour_font_name` | 時刻欄のフォント | `str` | `"源ノ角ゴシック JP Heavy"` | 時刻のフォント |
-| `hour_font_size` | 時刻欄の文字サイズ | `int` | `10` | 時刻の文字の大きさ |
+| フィールド名（日本語名称） | 型 | デフォルト | 分類 | プリセット | 参照・依存 | `None`の意味 | 備考 |
+|---|---|---|---|---|---|---|---|
+| `hour_fill`（時刻欄の背景色） | `str \| None` | `None` | デザイン | 対象 | | 手順3 | プレビューはダイヤ背景色へフォールバック。Webは黒（食い違い） |
+| `hour_font_color`（時刻欄の文字色） | `str` | `"000000"` | デザイン | 対象 | | ― | |
+| `hour_font_name`（時刻欄のフォント） | `str` | `"源ノ角ゴシック JP Heavy"` | デザイン | 対象 | | ― | |
+| `hour_font_size`（時刻欄の文字サイズ） | `int` | `10` | デザイン | 対象 | | ― | |
 
 ### 3.8 列車欄の設定
 
-| Pythonフィールド名 | 日本語名称 | 型 | デフォルト値 | 設定内容 |
-|---|---|---|---|---|
-| `train_fill` | 列車欄の背景色 | `str \| None` | `None` | 列車欄の基本背景色 |
-| `train_font_color` | 列車欄の基本文字色 | `str` | `"000000"` | 列車欄の基本文字色 |
-| `minute_font_color` | 分の文字色 | `str \| None` | `None` | 分の数字に使用する文字色 |
-| `use_train_type_short_name` | 列車種別の略称使用 | `bool` | `False` | 列車種別の略称を使用するか |
-| `show_destination` | 行先の表示有無 | `bool` | `True` | 列車欄に行先を表示するか |
-| `show_destination_legend` | 行先凡例の表示有無 | `bool` | `True` | 行先凡例を表示するか |
+| フィールド名（日本語名称） | 型 | デフォルト | 分類 | プリセット | 参照・依存 | `None`の意味 | 備考 |
+|---|---|---|---|---|---|---|---|
+| `train_fill`（列車欄の背景色） | `str \| None` | `None` | デザイン | 対象 | `striped_train_fill`の適用先と組み合わせて`get_entry_fill`が決定。`None`なら方向別基本色 | 手順3 | Webは色＋有効フラグ（`train_fill_enabled`）で表現 |
+| `train_font_color`（列車欄の基本文字色） | `str` | `"000000"` | デザイン | 対象 | 個別フォント色のフォールバック先 | ― | |
+| `train_column_width`（列車欄の幅） | `float` | `7.0` | デザイン | 対象 | | ― | **旧資料に記載なし（追加）**。ダイアログ・Webとも1〜50（0.5刻み） |
+| `train_upper_row_height`（列車欄の上段の高さ） | `float` | `18.0` | デザイン | 対象 | | ― | **旧資料に記載なし（追加）**。1〜100（0.5刻み） |
+| `train_lower_row_height`（列車欄の下段の高さ） | `float` | `20.0` | デザイン | 対象 | | ― | **旧資料に記載なし（追加）**。1〜100（0.5刻み） |
+| `minute_font_color`（分の文字色） | `str \| None` | `None` | デザイン | 対象 | `None`なら`train_font_color` | 手順3 | Webの`minute_color_mode`との関係は3.11参照 |
+| `use_train_type_short_name`（列車種別の略称使用） | `bool` | `False` | 要検討 | 対象（案） | 略称の存在は路線の種別データに依存 | ― | 表示方式の設定だが、適用結果はダイヤ依存。略称データ自体はプリセットに含まれないため、デザイン設定としてプリセット対象にする方向。分類は手順2で確定する |
+| `show_destination`（行先の表示有無） | `bool` | `True` | デザイン | 対象 | | ― | |
+| `show_destination_legend`（行先凡例の表示有無） | `bool` | `True` | デザイン | 対象 | 方向別の表示項目（3.10）にも依存 | ― | |
 
 ### 3.9 列車欄のフォント設定
 
-| Pythonフィールド名 | 日本語名称 | 型 | デフォルト値 | 設定内容 |
-|---|---|---|---|---|
-| `metadata_font_name` | 行先・列車種別の基本フォント | `str` | `"源ノ角ゴシック JP"` | 行先・列車種別の基本フォント |
-| `metadata_font_size` | 行先・列車種別の基本文字サイズ | `int` | `6` | 行先・列車種別の基本文字サイズ |
-| `minute_font_name` | 分のフォント | `str` | `"源ノ角ゴシック JP"` | 分の数字のフォント |
-| `minute_font_size` | 分の文字サイズ | `int` | `10` | 分の数字の大きさ |
-| `destination_font_name` | 行先のフォント | `str \| None` | `None` | 行先専用のフォント |
-| `destination_font_size` | 行先の文字サイズ | `int \| None` | `None` | 行先専用の文字サイズ |
-| `destination_font_color` | 行先の文字色 | `str \| None` | `None` | 行先専用の文字色 |
-| `destination_font_mode` | 行先のフォント設定方式 | `str` | `"independent"` | 他の項目のフォント設定を参照するか |
-| `train_type_font_name` | 列車種別のフォント | `str \| None` | `None` | 列車種別専用のフォント |
-| `train_type_font_size` | 列車種別の文字サイズ | `int \| None` | `None` | 列車種別専用の文字サイズ |
-| `train_type_font_color` | 列車種別の文字色 | `str \| None` | `None` | 列車種別専用の文字色 |
-| `train_type_font_mode` | 列車種別のフォント設定方式 | `str` | `"independent"` | 他の項目のフォント設定を参照するか |
-| `minute_font_mode` | 分のフォント設定方式 | `str` | `"independent"` | 他の項目のフォント設定を参照するか |
+`*_font_mode` は、他項目のフォント設定を参照する方式を選ぶ。参照先と解決順は4.2を参照。
+
+| フィールド名（日本語名称） | 型 | デフォルト | 分類 | プリセット | 参照・依存 | `None`の意味 | 備考 |
+|---|---|---|---|---|---|---|---|
+| `metadata_font_name`（行先・列車種別の基本フォント） | `str` | `"源ノ角ゴシック JP"` | デザイン | 対象 | `destination_*`／`train_type_*`が`None`のときのフォールバック先 | ― | Webの独自初期値は廃止予定 |
+| `metadata_font_size`（行先・列車種別の基本文字サイズ） | `int` | `6` | デザイン | 対象 | 同上 | ― | Webの独自初期値は`9`（廃止予定） |
+| `minute_font_name`（分のフォント） | `str` | `"源ノ角ゴシック JP"` | デザイン | 対象 | | ― | |
+| `minute_font_size`（分の文字サイズ） | `int` | `10` | デザイン | 対象 | | ― | Webの独自初期値は`9`（廃止予定） |
+| `destination_font_name`（行先のフォント） | `str \| None` | `None` | デザイン | 対象 | `None`なら`metadata_font_name` | 手順3 | |
+| `destination_font_size`（行先の文字サイズ） | `int \| None` | `None` | デザイン | 対象 | `None`なら`metadata_font_size` | 手順3 | |
+| `destination_font_color`（行先の文字色） | `str \| None` | `None` | デザイン | 対象 | `None`なら`train_font_color` | 手順3 | |
+| `destination_font_mode`（行先のフォント設定方式） | `str` | `"independent"` | デザイン | 対象 | `independent`／`train_type` | ― | |
+| `train_type_font_name`（列車種別のフォント） | `str \| None` | `None` | デザイン | 対象 | `None`なら`metadata_font_name` | 手順3 | |
+| `train_type_font_size`（列車種別の文字サイズ） | `int \| None` | `None` | デザイン | 対象 | `None`なら`metadata_font_size` | 手順3 | |
+| `train_type_font_color`（列車種別の文字色） | `str \| None` | `None` | デザイン | 対象 | `None`なら`train_font_color` | 手順3 | |
+| `train_type_font_mode`（列車種別のフォント設定方式） | `str` | `"independent"` | デザイン | 対象 | `independent`／`destination` | ― | |
+| `minute_font_mode`（分のフォント設定方式） | `str` | `"independent"` | デザイン | 対象 | `independent`／`destination`／`train_type` | ― | |
 
 ### 3.10 凡例設定
 
-| Pythonフィールド名 | 日本語名称 | 型 | デフォルト値 | 設定内容 |
-|---|---|---|---|---|
-| `legend_label_fill` | 凡例ラベルの背景色 | `str` | `"000000"` | 「凡例」ラベル部分の背景色 |
-| `legend_fill` | 凡例本体の背景色 | `str` | `"FAFAFA"` | 凡例部分の背景色 |
-| `legend_font_color` | 凡例本体の文字色 | `str` | `"000000"` | 凡例内容の文字色 |
-| `legend_label_font_name` | 凡例ラベルのフォント | `str` | `"源ノ角ゴシック JP Heavy"` | 「凡例」ラベルのフォント |
-| `legend_font_name` | 凡例本体のフォント | `str` | `"源ノ角ゴシック JP"` | 凡例内容のフォント |
-| `legend_label_font_size` | 凡例ラベルの文字サイズ | `int` | `8` | 「凡例」ラベルの文字サイズ |
-| `legend_font_size` | 凡例本体の文字サイズ | `int` | `8` | 凡例内容の文字サイズ |
-| `legend_label_font_color` | 凡例ラベルの文字色 | `str` | `"FAFAFA"` | 「凡例」ラベルの文字色 |
-| `legend_row_height` | 凡例の行の高さ | `float` | `24.2` | 凡例1行あたりの高さ |
+| フィールド名（日本語名称） | 型 | デフォルト | 分類 | プリセット | 参照・依存 | `None`の意味 | 備考 |
+|---|---|---|---|---|---|---|---|
+| `show_legend`（凡例の表示有無） | `bool` | `True` | デザイン | 対象 | | ― | **旧資料に記載なし（追加）**。ダイアログに入力欄なし。プレビュー・Excel・Webで参照 |
+| `show_train_type_legend`（列車種別凡例の表示有無） | `bool` | `True` | デザイン | 対象 | | ― | **旧資料に記載なし（追加）**。同上 |
+| `show_up_destination_legend`（上り行先凡例の表示有無） | `bool` | `True` | デザイン | 対象 | `show_destination_legend`と併せて判定 | ― | **旧資料に記載なし（追加）**。同上 |
+| `show_down_destination_legend`（下り行先凡例の表示有無） | `bool` | `True` | デザイン | 対象 | 同上 | ― | **旧資料に記載なし（追加）**。同上 |
+| `legend_label_fill`（凡例ラベルの背景色） | `str` | `"000000"` | デザイン | 対象 | | ― | |
+| `legend_fill`（凡例本体の背景色） | `str` | `"FAFAFA"` | デザイン | 対象 | | ― | |
+| `legend_font_color`（凡例本体の文字色） | `str` | `"000000"` | デザイン | 対象 | | ― | |
+| `legend_label_font_name`（凡例ラベルのフォント） | `str` | `"源ノ角ゴシック JP Heavy"` | デザイン | 対象 | | ― | |
+| `legend_font_name`（凡例本体のフォント） | `str` | `"源ノ角ゴシック JP"` | デザイン | 対象 | | ― | |
+| `legend_label_font_size`（凡例ラベルの文字サイズ） | `int` | `8` | デザイン | 対象 | | ― | |
+| `legend_font_size`（凡例本体の文字サイズ） | `int` | `8` | デザイン | 対象 | | ― | |
+| `legend_label_font_color`（凡例ラベルの文字色） | `str` | `"FAFAFA"` | デザイン | 対象 | | ― | |
+| `legend_row_height`（凡例の行の高さ） | `float` | `24.2` | デザイン | 対象 | | ― | ダイアログは10.0〜100.0（0.1刻み） |
 
-## 4. メソッド（JSON保存対象外）
+### 3.11 新規追加予定項目（現行の`TimetableDisplayConfig`には存在しない）
 
-以下は `TimetableDisplayConfig` が持つメソッドであり、設定フィールドではないため、JSON保存対象には含めない。
+Web版にのみ存在する項目。共通設定への取り込みは決定済みだが、**未実装**であり、下表の型・値・動作は**案であって確定仕様ではない**。確定は手順2で行う。
+
+`minute_color_mode`で未確定の点：`legend`のとき、列車種別ごとの文字色をどう決めるか、種別ごとの色が未設定の場合にどうするか。`show_station_legend`で未確定の点：既定値、凡例デザイン設定の共用可否。
+
+| フィールド名（日本語名称） | 型（案） | デフォルト | 分類 | プリセット | 参照・依存 | `None`の意味 | 備考 |
+|---|---|---|---|---|---|---|---|
+| `minute_color_mode`（分の文字色の決定方法） | `str`（`legend`／`custom`） | 未決 | デザイン | 対象 | `custom`は`minute_font_color`を使用。`legend`は列車種別凡例の項目文字色に連動 | ― | `minute_font_color=None`の扱い（`train_font_color`へフォールバック）は`custom`内で定義する。`legend`と同義にしない |
+| `show_station_legend`（駅略称・無印の凡例表示） | `bool` | 未決 | デザイン | 対象 | 駅略称・無印の内容はダイヤ固有（プリセット対象外）。表示有無のみデザイン | ― | Windows版にも実装する（描画は後続Step）。凡例デザイン設定の共用可否は未決 |
+
+#### 共通設定に取り込まない項目
+
+| Web項目 | 理由 |
+|---|---|
+| `train_fill_enabled` | フォーム上の表現。`False`のとき`train_fill`は`None`、`True`のとき色。共通設定では「色または`None`」で表す |
+
+## 4. 設定項目間の依存関係
+
+### 4.1 塗りつぶし
+
+- `striped_train_fill`は4値（`none`／`both`／`metadata`／`minute`）で、交互色を行先・種別欄（metadata）と分欄のどちらに適用するかを決める。
+- `get_entry_fill`は、metadata適用時は方向別の基本色・交互色を返す。適用しない場合は`train_fill`が`None`でなければそれを優先し、`None`なら方向別基本色を使う。
+- 上りは`get_up_timetable_fill`を通る。上り専用値が既定値のままなら共通値（`timetable_fill`／`timetable_alt_fill`）にフォールバックする。下りは`down_*`を直接使い、共通値を参照しない（非対称）。
+- `train_type_fills`は、出力側でエントリー背景色より優先される箇所がある。
+
+### 4.2 フォント
+
+- `get_entry_font_settings(item, train_type_index)`は、`*_font_mode`をたどって参照先の独立設定を解決する。
+  - `destination`は`train_type`を、`train_type`は`destination`を、`minute`は`destination`または`train_type`を参照できる。
+  - `independent`、許可外の値、参照の循環は、その項目自身の独立設定にフォールバックする。
+- 個別設定が`None`のときのフォールバック：
+  - `destination_*`・`train_type_*` → `metadata_font_name`、`metadata_font_size`、`train_font_color`
+  - `minute_*` → `minute_font_name`、`minute_font_size`、`minute_font_color`。分色が`None`なら`train_font_color`
+- 最後に`train_type_colors[train_type_index]`があれば、その色で解決済みの文字色を上書きする。
+
+### 4.3 メソッド（JSON保存対象外）
+
+`TimetableDisplayConfig`のメソッドは7件。クラス内に`@property`はない。
 
 | メソッド名 | 内容 |
 |---|---|
 | `get_train_type_color()` | 指定した列車種別の文字色を取得する |
 | `get_entry_font_settings()` | 列車欄の項目に適用するフォント名・サイズ・色を取得する |
-| `get_entry_fill()` | 列車欄の基本背景色を取得する |
+| `get_up_timetable_fill()` | 上りの基本背景色・交互背景色を取得する（共通値へのフォールバックを含む） |
+| `is_striped_train_fill_for_metadata()` | 交互背景色をmetadata（行先・種別欄）に適用するかを返す |
+| `is_striped_train_fill_for_minute()` | 交互背景色を分欄に適用するかを返す |
+| `get_entry_fill()` | 列車欄の背景色を取得する |
+| `get_train_type_minute_highlight_fill()` | 列車種別ごとの分強調の背景色を取得する |
 
-## 5. プリセット設計に関する今後の検討事項
+### 4.4 旧資料からの更新履歴
 
-本ドキュメント作成時点では、以下の事項は未決定である。
+差分調査（基準コミット `d5bcbc5`）に基づく修正。
 
-- 公式プリセットで共通化する設定項目
-- 列車種別に依存するため公式プリセットから除外する設定項目
-- ユーザープリセットに保存する設定項目
-- JSONへのシリアライズ・デシリアライズ方法
-- 既存設定との互換性の扱い
+| 内容 | 変更 |
+|---|---|
+| 列車種別ごとの設定 | 4項目→6項目（分強調2項目を追加） |
+| `train_type_visible`の日本語名称 | 「表示有無」→「凡例表示」 |
+| `striped_train_fill` | `bool`／`True`→`str`／`"both"`（4値） |
+| 追加したフィールド | 方向別ヘッダー色2、方向別時刻表色4、列車欄の寸法3、凡例表示4（計13）と分強調2（計15項目） |
+| メソッド | 3件→7件 |
+| 備考の追加 | `timetable_border_*`は用途未確認（調査対象コードから参照なし）、`timetable_fill`系は旧共通値 |
+| 新規追加予定 | `minute_color_mode`、`show_station_legend`を3.11に分離 |
 
-これらは今後の設計・実装手順で決定する。
+## 5. `None`の描画仕様
 
-## 6. 開発状況
+**基準はWindowsプレビュー**とする（確定）。ExcelとWebプレビューをこれに揃える。項目ごとの仕様は手順3で、全項目をWindowsプレビューのコードから棚卸しして記入する。
+
+### 5.1 現状の食い違い（確認済の範囲）
+
+| 項目 | Windowsプレビュー | Excel | Webプレビュー |
+|---|---|---|---|
+| `title_fill=None` | 白 | 塗りなし | CSSの黒 |
+| `header_fill=None` | 方向別→共通→`D9EAD3` | 塗りなし | CSSの`#d9ead3` |
+| `hour_fill=None` | ダイヤ背景色へフォールバック | ダイヤ背景色へフォールバックする経路あり | CSSの黒 |
+| 上記以外 | **未確認**（`legend_*`、方向別`*_timetable_fill`など） | 同左 | 同左 |
+
+### 5.2 注意事項
+
+- Excelで`None`を白で塗ると、塗りなしのときに見えていたグリッド線が隠れる。これは仕様変更として扱う。
+- 色の「決定ルール」を共通化し、描画処理は各環境（Tk Canvas、openpyxl、HTML/CSS）に残す。
+- Webの独自初期値（`D9EAD3`など）は、`None`のときの視認性を補う目的のもので、廃止する。補完は描画側で行う。
+
+### 5.3 手順3で整理する観点
+
+`None`を取る各項目について、次の3点を分けて記録する。
+
+1. 設定値が`None`のときに採用する色・設定値（フォールバックの順序を含む）
+2. Windowsプレビューでの描画結果
+3. ExcelとWebで同じ結果にするために必要な処理（Excelでは「塗りなし」と「白で塗りつぶし」でグリッド線の見え方が変わる点を含む）
+
+## 6. JSON保存・プリセットに関する確定事項
+
+詳細な形式・検証ルールは、別資料「プリセットJSON v2 仕様」（手順4）で定める。ここでは確定事項のみを記す。
+
+- プリセットは、ダイヤをまたぐ共通デザインとして使う。
+- プリセット対象は、デザイン設定。駅略称・無印設定は含まない（`Preset.config`に含まれないことを確認済）。
+- 3.1の6項目は、公式・ユーザーを問わずプリセット適用の対象外（現在値を保持）。プリセットファイルにも含めない。
+- 用途未確認の項目（`timetable_border_*`など）を含め、`TimetableDisplayConfig`のうちプリセット対象の全項目を書き出す。
+- プリセット形式は`version: 2`のみ。**v1からの移行は行わない**（v1は読み込み拒否）。
+- 除外項目（6項目）の定義は、1か所の定数にまとめる（クラスは分割しない。フィールドの並び順は変えない）。
+- 未知項目の保持、検証ルール、欠落時の補完は、手順4で決定する。
+- ユーザープリセットの適用時の参照共有（`new_config = preset.config`の直接代入）は、修正対象。
+
+## 7. 開発状況
 
 | 項目 | 状態 |
 |---|---|
-| `TimetableDisplayConfig` のフィールド確認 | 完了 |
-| 設定項目の日本語名称整理 | 完了 |
-| 設定項目の公式プリセット採用・除外分類 | 未着手 |
-| プリセット機能のWeb画面実装 | 未着手 |
-| JSON保存・読み込み・復元テスト | 未着手 |
-| 京王電鉄風デザインの具体的な設定値決定 | 未着手 |
-| JR東日本風デザインの具体的な設定値決定 | 未着手 |
+| `TimetableDisplayConfig`のフィールド確認 | 完了（76フィールド） |
+| 設定項目一覧の更新（手順1） | 本版で完了（レビュー待ち） |
+| 公式プリセットの保持項目（6項目）のコメント・テスト整備 | 完了 |
+| 共通設定モデルの仕様整理（手順2） | 未着手 |
+| `None`の描画仕様の整理（手順3） | 未着手 |
+| プリセットJSON v2の仕様策定（手順4） | 未着手 |
+| テスト方針の整理（手順5） | 未着手 |
+| 京王電鉄風・JR東日本風デザインの具体値決定 | 未着手 |
 | 公式プリセットJSONの確定 | 未着手 |
-
----
-
-**本ドキュメントは、表示設定プリセット機能の設計に使用する設定項目の基礎資料とする。**
