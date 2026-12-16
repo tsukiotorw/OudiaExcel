@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 
 import secrets
 import stat
 import types
-from dataclasses import asdict, dataclass, fields, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
@@ -16,6 +17,8 @@ from src.application.station_alias_settings import (
     _display_config_from_dict,
 )
 from src.timetable.display_config import (
+    BorderConfig,
+    BorderSideConfig,
     TimetableDisplayConfig,
     normalize_striped_train_fill,
 )
@@ -37,6 +40,8 @@ _TRAIN_TYPE_CONFIG_FIELDS = {
     "train_type_minute_highlight_enabled",
     "train_type_minute_highlight_fills",
 }
+# Keep a margin below the standard JSON encoder/decoder's recursion limit.
+_MAX_EXTRA_CONFIG_DEPTH = 2500
 
 
 @dataclass
@@ -47,6 +52,7 @@ class Preset:
     name: str
     base_preset_id: str | None
     config: TimetableDisplayConfig
+    extra_config: dict[str, object] = field(default_factory=dict)
 
 
 def _get_presets_path(oud2_path: Path) -> Path:
@@ -56,6 +62,59 @@ def _get_presets_path(oud2_path: Path) -> Path:
 
 def _invalid_data(path: str) -> ValueError:
     return ValueError(f"プリセットデータの形式が正しくありません: {path}")
+
+
+def _validate_extra_config_value(value: object, path: str) -> None:
+    stack: list[tuple[object, int, bool]] = [(value, 0, False)]
+    active_containers: set[int] = set()
+
+    while stack:
+        current, depth, exiting = stack.pop()
+        if exiting:
+            active_containers.remove(id(current))
+            continue
+
+        if current is None or type(current) in (str, bool, int):
+            continue
+        if type(current) is float:
+            if not math.isfinite(current):
+                raise _invalid_data(path)
+            continue
+
+        if type(current) is list:
+            container_id = id(current)
+            if container_id in active_containers:
+                raise _invalid_data(path)
+            if depth >= _MAX_EXTRA_CONFIG_DEPTH:
+                raise _invalid_data(path)
+
+            active_containers.add(container_id)
+            stack.append((current, depth, True))
+            stack.extend(
+                (item, depth + 1, False)
+                for item in reversed(current)
+            )
+            continue
+
+        if type(current) is dict:
+            if any(type(key) is not str for key in current):
+                raise _invalid_data(path)
+
+            container_id = id(current)
+            if container_id in active_containers:
+                raise _invalid_data(path)
+            if depth >= _MAX_EXTRA_CONFIG_DEPTH:
+                raise _invalid_data(path)
+
+            active_containers.add(container_id)
+            stack.append((current, depth, True))
+            stack.extend(
+                (item, depth + 1, False)
+                for item in reversed(list(current.values()))
+            )
+            continue
+
+        raise _invalid_data(path)
 
 
 def _validate_typed_value(value: Any, expected_type: Any, path: str) -> None:
@@ -119,6 +178,27 @@ def _matches_type(value: Any, expected_type: Any, path: str) -> bool:
     return True
 
 
+def _validate_border_keys(config: dict[str, Any]) -> None:
+    config_types = get_type_hints(TimetableDisplayConfig)
+    border_fields = {item.name for item in fields(BorderConfig)}
+    side_fields = {item.name for item in fields(BorderSideConfig)}
+
+    for name, value in config.items():
+        expected_type = config_types.get(name)
+        if expected_type is BorderConfig and type(value) is dict:
+            if any(key not in border_fields for key in value):
+                raise _invalid_data(f"config.{name}")
+
+            for side_name, side_value in value.items():
+                if type(side_value) is dict and any(
+                    key not in side_fields for key in side_value
+                ):
+                    raise _invalid_data(f"config.{name}.{side_name}")
+        elif expected_type is BorderSideConfig and type(value) is dict:
+            if any(key not in side_fields for key in value):
+                raise _invalid_data(f"config.{name}")
+
+
 def _validated_display_config(value: Any) -> TimetableDisplayConfig:
     """既知の表示設定を検証し、既存の復元処理でオブジェクト化する。"""
     if type(value) is not dict:
@@ -146,6 +226,7 @@ def _validated_display_config(value: Any) -> TimetableDisplayConfig:
         if isinstance(number, int) and not isinstance(number, bool):
             normalized[name] = float(number)
 
+    _validate_border_keys(normalized)
     _validate_typed_value(
         normalized,
         TimetableDisplayConfig,
@@ -189,7 +270,22 @@ def _validated_preset(
     if not isinstance(value["config"], dict):
         raise _invalid_data("preset.config")
 
-    config = _validated_display_config(value["config"])
+    config_field_names = {
+        item.name for item in fields(TimetableDisplayConfig)
+    }
+    config_data = value["config"]
+    known_config = {
+        name: item
+        for name, item in config_data.items()
+        if name in config_field_names
+    }
+    extra_config = {
+        name: item
+        for name, item in config_data.items()
+        if name not in config_field_names
+    }
+
+    config = _validated_display_config(known_config)
     seen_ids.add(preset_id)
     seen_names.add(normalized_name)
 
@@ -198,6 +294,7 @@ def _validated_preset(
         name=name,
         base_preset_id=base_preset_id,
         config=config,
+        extra_config=extra_config,
     )
 
 
@@ -335,12 +432,24 @@ def _serialize_presets(presets: list[Preset]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     seen_names: set[str] = set()
+    config_field_names = {
+        item.name for item in fields(TimetableDisplayConfig)
+    }
 
     for preset in presets:
         if not isinstance(preset, Preset):
             raise _invalid_data("presets の項目")
         if not isinstance(preset.config, TimetableDisplayConfig):
             raise _invalid_data("preset.config")
+        if type(preset.extra_config) is not dict:
+            raise _invalid_data("preset.extra_config")
+        if any(not isinstance(name, str) for name in preset.extra_config):
+            raise _invalid_data("preset.extra_config のキー")
+        for name, value in preset.extra_config.items():
+            _validate_extra_config_value(
+                value,
+                f"preset.extra_config.{name}",
+            )
 
         config_data = asdict(preset.config)
         for name in _TRAIN_TYPE_CONFIG_FIELDS:
@@ -356,7 +465,14 @@ def _serialize_presets(presets: list[Preset]) -> list[dict[str, Any]]:
             "id": preset.id,
             "name": preset.name,
             "base_preset_id": preset.base_preset_id,
-            "config": config_data,
+            "config": {
+                **config_data,
+                **{
+                    name: value
+                    for name, value in preset.extra_config.items()
+                    if name not in config_field_names
+                },
+            },
         }
 
         # 読み込み時と同じ条件で検証する。
@@ -369,6 +485,7 @@ def _serialize_presets(presets: list[Preset]) -> list[dict[str, Any]]:
         serialized_config = asdict(validated.config)
         for name in _TRAIN_TYPE_CONFIG_FIELDS:
             serialized_config.pop(name)
+        serialized_config.update(validated.extra_config)
 
         result.append(
             {

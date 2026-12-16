@@ -2,6 +2,7 @@ import json
 import os
 import stat
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -47,6 +48,32 @@ def _write_single_preset(oud2_path: Path, config: dict) -> Path:
         encoding="utf-8",
     )
     return path
+
+
+def _assert_invalid_extra_config_preserves_file(
+    oud2_path: Path,
+    value: object,
+) -> None:
+    presets_path = oud2_path.with_name(
+        f"{oud2_path.name}.presets.json"
+    )
+    original_text = json.dumps({"version": 2, "presets": []})
+    presets_path.write_text(original_text, encoding="utf-8")
+
+    preset = Preset(
+        "invalid-extra",
+        "不正な未知設定",
+        None,
+        TimetableDisplayConfig(),
+        extra_config={"future_value": value},
+    )
+    with pytest.raises(ValueError):
+        save_presets(oud2_path, [preset])
+
+    assert presets_path.read_text(encoding="utf-8") == original_text
+    assert list(
+        presets_path.parent.glob(f".{presets_path.name}.*.tmp")
+    ) == []
 
 
 def _official_preset(preset_id: str, name: str) -> dict:
@@ -255,6 +282,27 @@ def test_load_official_presets_from_one_file(
         Preset("keio-standard", "京王標準", None, TimetableDisplayConfig())
     ]
     assert all(isinstance(preset, Preset) for preset in loaded)
+
+
+def test_load_official_presets_preserves_unknown_config_fields(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(preset_settings, "_OFFICIAL_PRESETS_DIR", tmp_path)
+    entry = _official_preset("future-option", "将来設定")
+    entry["config"] = {"future_display_option": {"enabled": True}}
+    _write_official_file(
+        tmp_path,
+        "future.json",
+        {"version": 2, "presets": [entry]},
+    )
+
+    loaded = load_official_presets()[0]
+
+    assert loaded.extra_config == {
+        "future_display_option": {"enabled": True}
+    }
+    assert not hasattr(loaded.config, "future_display_option")
 
 
 def test_load_official_presets_from_multiple_files(
@@ -684,16 +732,171 @@ def test_official_preset_direction_header_text_round_trip(
     assert loaded.config.down_header_text == "南行"
 
 
-def test_unknown_display_config_field_is_ignored(
+def test_unknown_display_config_fields_are_preserved(
     oud2_path: Path,
 ) -> None:
     config = asdict(TimetableDisplayConfig(show_destination=False))
-    config["future_display_option"] = "unused"
+    unknown_config = {
+        "future_text": "unused",
+        "future_number": 42.5,
+        "future_boolean": True,
+        "future_null": None,
+        "future_array": ["item", 42, False, None],
+        "future_object": {"nested": "value", "items": [1, None]},
+    }
+    config.update(unknown_config)
     _write_single_preset(oud2_path, config)
 
-    loaded = load_presets(oud2_path)[0].config
+    loaded_preset = load_presets(oud2_path)[0]
 
-    assert loaded.show_destination is False
+    assert loaded_preset.extra_config == unknown_config
+    assert loaded_preset.config.show_destination is False
+    assert all(
+        not hasattr(loaded_preset.config, name)
+        for name in unknown_config
+    )
+
+    save_presets(oud2_path, [loaded_preset])
+    presets_path = oud2_path.with_name(
+        f"{oud2_path.name}.presets.json"
+    )
+    saved_config = json.loads(
+        presets_path.read_text(encoding="utf-8")
+    )["presets"][0]["config"]
+    assert all(
+        saved_config[name] == value
+        for name, value in unknown_config.items()
+    )
+
+    reloaded_preset = load_presets(oud2_path)[0]
+    assert reloaded_preset.extra_config == unknown_config
+    assert reloaded_preset.config.show_destination is False
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param({1, 2}, id="set"),
+        pytest.param(datetime(2026, 1, 1), id="datetime"),
+    ],
+)
+def test_extra_config_rejects_unsupported_values(
+    oud2_path: Path,
+    value: object,
+) -> None:
+    _assert_invalid_extra_config_preserves_file(oud2_path, value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(float("nan"), id="nan"),
+        pytest.param(float("inf"), id="positive-infinity"),
+        pytest.param(float("-inf"), id="negative-infinity"),
+    ],
+)
+def test_extra_config_rejects_non_finite_floats(
+    oud2_path: Path,
+    value: float,
+) -> None:
+    _assert_invalid_extra_config_preserves_file(oud2_path, value)
+
+
+def test_extra_config_rejects_nested_unsupported_values(
+    oud2_path: Path,
+) -> None:
+    _assert_invalid_extra_config_preserves_file(
+        oud2_path,
+        {"nested": ["valid", {"unsupported": {1, 2}}]},
+    )
+
+
+def test_extra_config_rejects_non_string_nested_dict_keys(
+    oud2_path: Path,
+) -> None:
+    _assert_invalid_extra_config_preserves_file(
+        oud2_path,
+        {"nested": {1: "not a JSON object key"}},
+    )
+
+
+def test_extra_config_rejects_circular_references(
+    oud2_path: Path,
+) -> None:
+    value: list[object] = []
+    value.append(value)
+
+    _assert_invalid_extra_config_preserves_file(oud2_path, value)
+
+
+def test_extra_config_rejects_excessive_nesting(
+    oud2_path: Path,
+) -> None:
+    value: object = None
+    for _ in range(preset_settings._MAX_EXTRA_CONFIG_DEPTH + 1):
+        value = [value]
+
+    _assert_invalid_extra_config_preserves_file(oud2_path, value)
+
+
+def test_known_config_fields_take_precedence_over_extra_config(
+    oud2_path: Path,
+) -> None:
+    config = TimetableDisplayConfig(
+        show_destination=False,
+        train_type_colors={0: "000000"},
+    )
+    preset = Preset(
+        "known-wins",
+        "既知設定優先",
+        None,
+        config,
+        extra_config={
+            "show_destination": True,
+            "train_type_colors": {"0": "FFFFFF"},
+            "future_display_option": "preserved",
+        },
+    )
+
+    save_presets(oud2_path, [preset])
+    presets_path = oud2_path.with_name(
+        f"{oud2_path.name}.presets.json"
+    )
+    saved_config = json.loads(
+        presets_path.read_text(encoding="utf-8")
+    )["presets"][0]["config"]
+
+    assert saved_config["show_destination"] is False
+    assert "train_type_colors" not in saved_config
+    assert saved_config["future_display_option"] == "preserved"
+    assert config.show_destination is False
+    assert config.train_type_colors == {0: "000000"}
+
+
+def test_unknown_top_level_key_is_rejected(oud2_path: Path) -> None:
+    path = _write_single_preset(
+        oud2_path,
+        asdict(TimetableDisplayConfig()),
+    )
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["future_top_level"] = True
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        load_presets(oud2_path)
+
+
+def test_unknown_preset_key_is_rejected(oud2_path: Path) -> None:
+    path = _write_single_preset(
+        oud2_path,
+        asdict(TimetableDisplayConfig()),
+    )
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["presets"][0]["future_preset_field"] = True
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        load_presets(oud2_path)
 
 
 def test_missing_nested_border_fields_use_defaults(
@@ -711,17 +914,25 @@ def test_missing_nested_border_fields_use_defaults(
     assert loaded.title_border.bottom == BorderSideConfig()
 
 
-def test_unknown_nested_border_fields_are_ignored(
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("title_border", {"future_border_side": {}}),
+        ("title_border", {"top": {"future_side_option": "unused"}}),
+        ("train_separator", {"future_side_option": "unused"}),
+    ],
+)
+def test_unknown_border_config_and_side_fields_are_rejected(
     oud2_path: Path,
+    field: str,
+    value: object,
 ) -> None:
     config = asdict(TimetableDisplayConfig())
-    config["title_border"]["top"]["future_side_option"] = "unused"
-    config["title_border"]["future_border_side"] = {}
+    config[field] = value
     _write_single_preset(oud2_path, config)
 
-    loaded = load_presets(oud2_path)[0].config
-
-    assert loaded.title_border == TimetableDisplayConfig().title_border
+    with pytest.raises(ValueError):
+        load_presets(oud2_path)
 
 
 @pytest.mark.parametrize(
