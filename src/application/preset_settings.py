@@ -124,7 +124,11 @@ def _validated_display_config(value: Any) -> TimetableDisplayConfig:
     if type(value) is not dict:
         raise _invalid_data("config")
 
-    normalized = dict(value)
+    normalized = {
+        name: item
+        for name, item in value.items()
+        if name not in _TRAIN_TYPE_CONFIG_FIELDS
+    }
 
     # 旧形式のbool値を新形式の文字列に正規化する。
     if "striped_train_fill" in normalized:
@@ -141,27 +145,6 @@ def _validated_display_config(value: Any) -> TimetableDisplayConfig:
         number = normalized[name]
         if isinstance(number, int) and not isinstance(number, bool):
             normalized[name] = float(number)
-
-    for name in _TRAIN_TYPE_CONFIG_FIELDS:
-        if name not in value:
-            continue
-
-        mapping = value[name]
-        if type(mapping) is not dict:
-            raise _invalid_data(f"config.{name}")
-
-        converted: dict[int, Any] = {}
-        for key, item in mapping.items():
-            if not isinstance(key, str):
-                raise _invalid_data(f"config.{name} のキー")
-            try:
-                index = int(key)
-            except ValueError as exc:
-                raise _invalid_data(f"config.{name} のキー") from exc
-            if str(index) != key or index in converted:
-                raise _invalid_data(f"config.{name} のキー")
-            converted[index] = item
-        normalized[name] = converted
 
     _validate_typed_value(
         normalized,
@@ -360,18 +343,14 @@ def _serialize_presets(presets: list[Preset]) -> list[dict[str, Any]]:
             raise _invalid_data("preset.config")
 
         config_data = asdict(preset.config)
+        for name in _TRAIN_TYPE_CONFIG_FIELDS:
+            config_data.pop(name)
+
         _validate_typed_value(
             config_data,
             TimetableDisplayConfig,
             "config",
         )
-
-        # JSONでは辞書キーが文字列になるため、事前に変換する。
-        for name in _TRAIN_TYPE_CONFIG_FIELDS:
-            config_data[name] = {
-                str(key): item
-                for key, item in config_data[name].items()
-            }
 
         entry = {
             "id": preset.id,
@@ -387,12 +366,16 @@ def _serialize_presets(presets: list[Preset]) -> list[dict[str, Any]]:
             seen_names,
         )
 
+        serialized_config = asdict(validated.config)
+        for name in _TRAIN_TYPE_CONFIG_FIELDS:
+            serialized_config.pop(name)
+
         result.append(
             {
                 "id": validated.id,
                 "name": validated.name,
                 "base_preset_id": validated.base_preset_id,
-                "config": asdict(validated.config),
+                "config": serialized_config,
             }
         )
 

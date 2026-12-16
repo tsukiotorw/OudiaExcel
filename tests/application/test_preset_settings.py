@@ -91,6 +91,7 @@ def test_save_and_load_preset(oud2_path: Path) -> None:
     )
     config.train_separator = BorderSideConfig(True, "AABBCC", "dotted")
     preset = Preset("user-1", "見やすい表示", "official-1", config)
+    original_config_data = asdict(config)
 
     save_presets(oud2_path, [preset])
     loaded = load_presets(oud2_path)
@@ -100,17 +101,40 @@ def test_save_and_load_preset(oud2_path: Path) -> None:
     )
     saved_data = json.loads(presets_path.read_text(encoding="utf-8"))
     assert saved_data["version"] == 2
-    assert loaded == [preset]
-    assert loaded[0].config == config
+    saved_config_data = saved_data["presets"][0]["config"]
+    assert not (
+        preset_settings._TRAIN_TYPE_CONFIG_FIELDS
+        & saved_config_data.keys()
+    )
+
+    expected_config_data = original_config_data.copy()
+    loaded_config_data = asdict(loaded[0].config)
+    default_config = TimetableDisplayConfig()
+    for name in preset_settings._TRAIN_TYPE_CONFIG_FIELDS:
+        expected_config_data.pop(name)
+        assert getattr(loaded[0].config, name) == getattr(
+            default_config,
+            name,
+        )
+        loaded_config_data.pop(name)
+
+    assert loaded_config_data == expected_config_data
+    assert asdict(config) == original_config_data
     assert isinstance(loaded[0].config.title_border, BorderConfig)
     assert isinstance(
         loaded[0].config.title_border.top,
         BorderSideConfig,
     )
     assert loaded[0].config.train_separator == config.train_separator
-    assert loaded[0].config.train_type_colors == {0: "008000", 2: "0000FF"}
-    assert loaded[0].config.train_type_column_visible == {2: True}
     assert loaded[0].config.minute_color_mode == "legend"
+
+    _write_single_preset(oud2_path, original_config_data)
+    loaded_with_excluded_fields = load_presets(oud2_path)[0].config
+    for name in preset_settings._TRAIN_TYPE_CONFIG_FIELDS:
+        assert getattr(loaded_with_excluded_fields, name) == getattr(
+            default_config,
+            name,
+        )
 
 
 def test_apply_official_preset_preserves_train_type_settings() -> None:
@@ -410,13 +434,47 @@ def test_direction_and_minute_highlight_settings_round_trip(
 
     assert loaded.down_timetable_fill == "ABCDEF"
     assert loaded.down_timetable_alt_fill == "123456"
-    assert loaded.train_type_minute_highlight_enabled == {1: True, 2: False}
-    assert loaded.train_type_minute_highlight_fills == {
-        1: "FFF2CC",
-        2: "E2F0D9",
-    }
+    default_config = TimetableDisplayConfig()
+    assert (
+        loaded.train_type_minute_highlight_enabled
+        == default_config.train_type_minute_highlight_enabled
+    )
+    assert (
+        loaded.train_type_minute_highlight_fills
+        == default_config.train_type_minute_highlight_fills
+    )
     assert loaded.show_up_destination_legend is False
     assert loaded.show_down_destination_legend is True
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "not-a-mapping",
+        {"not-an-index": "invalid"},
+        {"0": []},
+    ],
+    ids=["wrong-container", "invalid-index", "invalid-item"],
+)
+@pytest.mark.parametrize(
+    "field_name",
+    sorted(preset_settings._TRAIN_TYPE_CONFIG_FIELDS),
+)
+def test_invalid_train_type_config_fields_are_ignored_when_loading(
+    oud2_path: Path,
+    field_name: str,
+    value: object,
+) -> None:
+    config = asdict(TimetableDisplayConfig())
+    config[field_name] = value
+    _write_single_preset(oud2_path, config)
+
+    loaded = load_presets(oud2_path)[0].config
+
+    assert getattr(loaded, field_name) == getattr(
+        TimetableDisplayConfig(),
+        field_name,
+    )
 
 
 def test_presets_are_separated_by_oud2_path(tmp_path: Path) -> None:
