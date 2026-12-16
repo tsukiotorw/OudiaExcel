@@ -312,11 +312,11 @@ def load_official_presets() -> list[Preset]:
     return presets
 
 
-def apply_official_preset(
+def apply_preset(
     current_config: TimetableDisplayConfig,
     preset: Preset,
 ) -> TimetableDisplayConfig:
-    """公式プリセットを適用し、列車種別ごとの設定は維持する。"""
+    """プリセットを適用し、列車種別ごとの設定は維持する。"""
     if not isinstance(current_config, TimetableDisplayConfig):
         raise _invalid_data("current_config")
 
@@ -336,6 +336,14 @@ def apply_official_preset(
             merged_config[name] = value
 
     return _display_config_from_dict(merged_config)
+
+
+def apply_official_preset(
+    current_config: TimetableDisplayConfig,
+    preset: Preset,
+) -> TimetableDisplayConfig:
+    """互換性のため公式プリセット適用関数を維持する。"""
+    return apply_preset(current_config, preset)
 
 
 def _serialize_presets(presets: list[Preset]) -> list[dict[str, Any]]:

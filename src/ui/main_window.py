@@ -20,7 +20,7 @@ from src.application.preset_settings import (
     load_official_presets,
     load_presets,
     save_presets,
-    apply_official_preset,
+    apply_preset,
 )
 
 from src.models.railway import Railway
@@ -436,7 +436,7 @@ class MainWindow:
         preset_list.pack(fill=tk.BOTH, expand=True)
 
         # 表示項目とプリセットの対応を保持する。
-        preset_items: list[tuple[bool, Preset]] = []
+        preset_items: list[Preset] = []
 
         def refresh_preset_list() -> None:
             """プリセット一覧を更新する。"""
@@ -448,14 +448,14 @@ class MainWindow:
                     tk.END,
                     f"[公式] {preset.name}",
                 )
-                preset_items.append((True, preset))
+                preset_items.append(preset)
 
             for preset in load_presets(Path(self.file_path.get())):
                 preset_list.insert(
                     tk.END,
                     f"[ユーザー] {preset.name}",
                 )
-                preset_items.append((False, preset))
+                preset_items.append(preset)
 
         refresh_preset_list()
 
@@ -472,16 +472,13 @@ class MainWindow:
                 )
                 return
 
-            is_official, preset = preset_items[selection[0]]
+            preset = preset_items[selection[0]]
 
             try:
-                if is_official:
-                    new_config = apply_official_preset(
-                        self.display_config,
-                        preset,
-                    )
-                else:
-                    new_config = preset.config
+                new_config = apply_preset(
+                    self.display_config,
+                    preset,
+                )
 
                 aliases = {
                     station.name: station.short_name

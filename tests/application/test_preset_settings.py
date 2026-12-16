@@ -261,6 +261,155 @@ def test_apply_official_preset_preserves_all_train_type_indexed_fields() -> None
     assert result.hour_column_mode == "center"
     
 
+def test_apply_preset_preserves_fields_and_isolates_mutable_values() -> None:
+    current_config = TimetableDisplayConfig(
+        show_destination=False,
+        train_type_colors={2: "AA0000"},
+        train_type_fills={2: "AABBCC"},
+        train_type_visible={2: False},
+        train_type_column_visible={2: True},
+        train_type_minute_highlight_enabled={2: True},
+        train_type_minute_highlight_fills={2: "DDEEFF"},
+        title_border=BorderConfig(
+            top=BorderSideConfig(True, "112233", "medium"),
+        ),
+    )
+    preset_config = TimetableDisplayConfig(
+        show_destination=True,
+        title_font_size=20,
+        train_type_colors={2: "000000"},
+        train_type_fills={2: "FFFFFF"},
+        train_type_visible={2: True},
+        train_type_column_visible={2: False},
+        train_type_minute_highlight_enabled={2: False},
+        train_type_minute_highlight_fills={2: "000000"},
+        title_border=BorderConfig(
+            bottom=BorderSideConfig(True, "445566", "double"),
+        ),
+    )
+    preset = Preset(
+        "isolated-preset",
+        "独立性テスト",
+        None,
+        preset_config,
+        extra_config={"future_setting": "ignored"},
+    )
+    current_before = asdict(current_config)
+    preset_before = asdict(preset_config)
+    preset_extra_before = preset.extra_config.copy()
+
+    result = preset_settings.apply_preset(current_config, preset)
+
+    assert result.show_destination is True
+    assert result.title_font_size == 20
+    for name in preset_settings._TRAIN_TYPE_CONFIG_FIELDS:
+        assert getattr(result, name) == getattr(current_config, name)
+        assert getattr(result, name) is not getattr(current_config, name)
+        assert getattr(result, name) is not getattr(preset_config, name)
+    assert result.title_border == preset_config.title_border
+    assert result.title_border is not current_config.title_border
+    assert result.title_border is not preset_config.title_border
+    assert result.title_border.bottom is not current_config.title_border.bottom
+    assert result.title_border.bottom is not preset_config.title_border.bottom
+    assert not hasattr(result, "future_setting")
+
+    result.train_type_colors[2] = "123456"
+    result.title_border.bottom.enabled = False
+
+    assert asdict(current_config) == current_before
+    assert asdict(preset_config) == preset_before
+    assert preset.extra_config == preset_extra_before
+
+
+def test_apply_official_preset_matches_common_function() -> None:
+    current_config = TimetableDisplayConfig(
+        show_destination=False,
+        train_type_colors={1: "AABBCC"},
+    )
+    preset = Preset(
+        "compatibility-preset",
+        "互換性テスト",
+        None,
+        TimetableDisplayConfig(show_destination=True),
+    )
+
+    common_result = preset_settings.apply_preset(current_config, preset)
+    official_result = preset_settings.apply_official_preset(
+        current_config,
+        preset,
+    )
+
+    assert official_result == common_result
+
+
+def test_apply_preset_uses_same_rules_for_official_and_user_presets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    official_dir = tmp_path / "official"
+    monkeypatch.setattr(
+        preset_settings,
+        "_OFFICIAL_PRESETS_DIR",
+        official_dir,
+    )
+    _write_official_file(
+        official_dir,
+        "official.json",
+        {
+            "version": 2,
+            "presets": [
+                {
+                    "id": "official-preset",
+                    "name": "公式",
+                    "base_preset_id": None,
+                    "config": {
+                        "show_destination": True,
+                        "title_font_size": 20,
+                    },
+                }
+            ],
+        },
+    )
+    official_preset = load_official_presets()[0]
+
+    user_path = tmp_path / "user.oud2"
+    user_path.touch()
+    save_presets(
+        user_path,
+        [
+            Preset(
+                "user-preset",
+                "ユーザー",
+                None,
+                TimetableDisplayConfig(
+                    show_destination=True,
+                    title_font_size=20,
+                ),
+            )
+        ],
+    )
+    user_preset = load_presets(user_path)[0]
+
+    current_config = TimetableDisplayConfig(
+        show_destination=False,
+        train_type_colors={3: "AABBCC"},
+    )
+    official_result = preset_settings.apply_preset(
+        current_config,
+        official_preset,
+    )
+    user_result = preset_settings.apply_preset(current_config, user_preset)
+
+    assert official_result.show_destination is True
+    assert user_result.show_destination is True
+    assert official_result.title_font_size == user_result.title_font_size == 20
+    assert (
+        official_result.train_type_colors
+        == user_result.train_type_colors
+        == {3: "AABBCC"}
+    )
+
+
 def test_load_official_presets_from_one_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
