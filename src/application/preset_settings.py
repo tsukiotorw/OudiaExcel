@@ -22,7 +22,7 @@ from src.timetable.display_config import (
 
 
 
-_FILE_VERSION = 1
+_FILE_VERSION = 2
 _OFFICIAL_PRESETS_DIR = (
     Path(__file__).resolve().parents[1]
     / "timetable"

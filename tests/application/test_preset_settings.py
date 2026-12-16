@@ -32,7 +32,7 @@ def _write_single_preset(oud2_path: Path, config: dict) -> Path:
     path.write_text(
         json.dumps(
             {
-                "version": 1,
+                "version": 2,
                 "presets": [
                     {
                         "id": "test-preset",
@@ -99,7 +99,7 @@ def test_save_and_load_preset(oud2_path: Path) -> None:
         f"{oud2_path.name}.presets.json"
     )
     saved_data = json.loads(presets_path.read_text(encoding="utf-8"))
-    assert saved_data["version"] == 1
+    assert saved_data["version"] == 2
     assert loaded == [preset]
     assert loaded[0].config == config
     assert isinstance(loaded[0].config.title_border, BorderConfig)
@@ -219,7 +219,7 @@ def test_load_official_presets_from_one_file(
         tmp_path,
         "keio.json",
         {
-            "version": 1,
+            "version": 2,
             "presets": [_official_preset("keio-standard", "京王標準")],
         },
     )
@@ -242,7 +242,7 @@ def test_load_official_presets_from_multiple_files(
         tmp_path,
         "keio.json",
         {
-            "version": 1,
+            "version": 2,
             "presets": [_official_preset("keio-standard", "京王標準")],
         },
     )
@@ -250,7 +250,7 @@ def test_load_official_presets_from_multiple_files(
         tmp_path,
         "jr_east.json",
         {
-            "version": 1,
+            "version": 2,
             "presets": [_official_preset("jr-east-standard", "JR東日本標準")],
         },
     )
@@ -272,7 +272,7 @@ def test_load_official_presets_uses_filename_order(
         tmp_path,
         "z-last.json",
         {
-            "version": 1,
+            "version": 2,
             "presets": [_official_preset("last", "最後")],
         },
     )
@@ -280,7 +280,7 @@ def test_load_official_presets_uses_filename_order(
         tmp_path,
         "a-first.json",
         {
-            "version": 1,
+            "version": 2,
             "presets": [_official_preset("first", "最初")],
         },
     )
@@ -299,7 +299,7 @@ def test_load_official_presets_rejects_invalid_json_format(
     _write_official_file(
         tmp_path,
         "invalid.json",
-        {"version": 1, "presets": "invalid"},
+        {"version": 2, "presets": "invalid"},
     )
 
     with pytest.raises(ValueError):
@@ -331,7 +331,7 @@ def test_load_official_presets_rejects_duplicate_ids_across_files(
             tmp_path,
             filename,
             {
-                "version": 1,
+                "version": 2,
                 "presets": [_official_preset("duplicate", name)],
             },
         )
@@ -350,7 +350,7 @@ def test_load_official_presets_rejects_duplicate_names_across_files(
             tmp_path,
             filename,
             {
-                "version": 1,
+                "version": 2,
                 "presets": [_official_preset(preset_id, "同じ名前")],
             },
         )
@@ -367,7 +367,7 @@ def test_load_official_presets_error_includes_invalid_file_path(
     invalid_path = _write_official_file(
         tmp_path,
         "invalid.json",
-        {"version": 1, "presets": "invalid"},
+        {"version": 2, "presets": "invalid"},
     )
 
     with pytest.raises(ValueError) as exc_info:
@@ -460,6 +460,46 @@ def test_invalid_json_is_rejected_and_not_overwritten(
     assert path.read_text(encoding="utf-8") == "{invalid"
 
 
+def test_version_two_is_accepted(oud2_path: Path) -> None:
+    path = oud2_path.with_name(f"{oud2_path.name}.presets.json")
+    path.write_text(
+        json.dumps({"version": 2, "presets": []}),
+        encoding="utf-8",
+    )
+
+    assert load_presets(oud2_path) == []
+
+
+def test_version_one_is_rejected_without_overwriting_existing_file(
+    oud2_path: Path,
+) -> None:
+    path = oud2_path.with_name(f"{oud2_path.name}.presets.json")
+    original_text = json.dumps({"version": 1, "presets": []})
+    path.write_text(original_text, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="未対応"):
+        load_presets(oud2_path)
+    with pytest.raises(ValueError, match="未対応"):
+        save_presets(oud2_path, [])
+
+    assert path.read_text(encoding="utf-8") == original_text
+
+
+@pytest.mark.parametrize("version", ["2", True, 2.0])
+def test_non_integer_version_is_rejected(
+    oud2_path: Path,
+    version: object,
+) -> None:
+    path = oud2_path.with_name(f"{oud2_path.name}.presets.json")
+    path.write_text(
+        json.dumps({"version": version, "presets": []}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError):
+        load_presets(oud2_path)
+
+
 def test_unsupported_version_is_rejected(oud2_path: Path) -> None:
     path = oud2_path.with_name(f"{oud2_path.name}.presets.json")
     path.write_text(
@@ -506,7 +546,7 @@ def test_invalid_preset_data_is_rejected(
 ) -> None:
     path = oud2_path.with_name(f"{oud2_path.name}.presets.json")
     path.write_text(
-        json.dumps({"version": 1, "presets": entries}),
+        json.dumps({"version": 2, "presets": entries}),
         encoding="utf-8",
     )
 
@@ -565,7 +605,7 @@ def test_official_preset_direction_header_text_round_trip(
         tmp_path,
         "direction-labels.json",
         {
-            "version": 1,
+            "version": 2,
             "presets": [
                 {
                     "id": "direction-labels",
@@ -810,7 +850,7 @@ def test_striped_train_fill_round_trip(
 def test_invalid_data_is_rejected_before_save(oud2_path: Path) -> None:
     path = oud2_path.with_name(f"{oud2_path.name}.presets.json")
     original = {
-        "version": 1,
+        "version": 2,
         "presets": [
             {
                 "id": "existing",
@@ -888,7 +928,7 @@ def test_save_fails_when_replace_fails_and_preserves_original(
     path = oud2_path.with_name(f"{oud2_path.name}.presets.json")
     original_text = json.dumps(
         {
-            "version": 1,
+            "version": 2,
             "presets": [],
         }
     )
@@ -915,7 +955,7 @@ def test_save_fails_when_json_write_fails(
 ) -> None:
     path = oud2_path.with_name(f"{oud2_path.name}.presets.json")
     original_text = json.dumps(
-        {"version": 1, "presets": []}
+        {"version": 2, "presets": []}
     )
     path.write_text(original_text, encoding="utf-8")
 
@@ -941,7 +981,7 @@ def test_load_presets_error_includes_file_path(tmp_path):
     )
 
     presets_path.write_text(
-        '{"version": 1, "presets": "invalid"}',
+        '{"version": 2, "presets": "invalid"}',
         encoding="utf-8",
     )
 
