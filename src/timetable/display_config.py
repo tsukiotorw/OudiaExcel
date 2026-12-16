@@ -132,7 +132,8 @@ class TimetableDisplayConfig:
     train_upper_row_height: float = 18.0
     train_lower_row_height: float = 20.0
 
-    # 分の文字色（Noneの場合は列車欄の文字色を使用）
+    # 分の文字色（未設定の場合は minute_color_mode に従い、
+    # 凡例の文字色または列車欄の文字色を使用）
     minute_font_color: str | None = None
 
     # 時刻表の列車種別に略称を使用する
@@ -173,6 +174,9 @@ class TimetableDisplayConfig:
     legend_label_font_color: str = "FAFAFA"
     legend_row_height: float = 24.2
 
+    # 分の文字色の決定方法（minute_font_color が未設定のときのフォールバック先）
+    # "custom": 列車欄の文字色 / "legend": 凡例の文字色
+    minute_color_mode: str = "custom"
 
 
     def get_train_type_color(
@@ -201,7 +205,12 @@ class TimetableDisplayConfig:
             "minute": (
                 self.minute_font_name,
                 self.minute_font_size,
-                self.minute_font_color or self.train_font_color,
+                self.minute_font_color
+                or (
+                    self.legend_font_color
+                    if self.minute_color_mode == "legend"
+                    else self.train_font_color
+                ),
             ),
         }
         if item not in legacy_settings:

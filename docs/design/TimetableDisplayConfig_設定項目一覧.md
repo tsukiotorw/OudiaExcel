@@ -12,7 +12,7 @@ OuDiaExcelの駅時刻表表示設定を管理する `TimetableDisplayConfig` �
  
 - Pythonのフィールド名は変更しない。
 - 日本語名称は、設定項目の意味を人間が理解しやすくするために使用する。
-- 本一覧の「現行」の項目は、`dataclasses.fields(TimetableDisplayConfig)` の実測（全76フィールド）に基づく。
+- 本一覧の「現行」の項目は、`dataclasses.fields(TimetableDisplayConfig)` の実測（全77フィールド）に基づく。
 - Web版のみに存在する項目は、現行フィールドと区別し、3.11「新規追加予定項目」に記載する。
 - 設定値や既存の動作仕様は、本ドキュメントでは変更しない。
 - 「`None`の意味」列は、Windowsプレビューを基準に項目ごとに定義する（手順3で記入）。それまでは「手順3」と記す。`None`を取らない項目は「―」と記す。
@@ -136,7 +136,7 @@ OuDiaExcelの駅時刻表表示設定を管理する `TimetableDisplayConfig` �
 | `train_column_width`（列車欄の幅） | `float` | `7.0` | デザイン | 対象 | | ― | **旧資料に記載なし（追加）**。ダイアログ・Webとも1〜50（0.5刻み） |
 | `train_upper_row_height`（列車欄の上段の高さ） | `float` | `18.0` | デザイン | 対象 | | ― | **旧資料に記載なし（追加）**。1〜100（0.5刻み） |
 | `train_lower_row_height`（列車欄の下段の高さ） | `float` | `20.0` | デザイン | 対象 | | ― | **旧資料に記載なし（追加）**。1〜100（0.5刻み） |
-| `minute_font_color`（分の文字色） | `str \| None` | `None` | デザイン | 対象 | `None`なら`train_font_color` | 手順3 | Webの`minute_color_mode`との関係は3.11参照 |
+| `minute_font_color`（分の文字色） | `str \| None` | `None` | デザイン | 対象 | 種別色がなければ明示色。`None`なら`minute_color_mode`に従う | 手順3 | Webの`minute_color_mode`との関係は3.11参照 |
 | `use_train_type_short_name`（列車種別の略称使用） | `bool` | `False` | デザイン | 対象 | 略称の存在は路線の種別データに依存 | ― | 表示方式の設定だが、適用結果はダイヤ依存。略称データ自体はプリセットに含まれないため、デザイン設定としてプリセット対象とする（確定）。コード上も表示設定として扱われている |
 | `show_destination`（行先の表示有無） | `bool` | `True` | デザイン | 対象 | | ― | |
 | `show_destination_legend`（行先凡例の表示有無） | `bool` | `True` | デザイン | 対象 | 方向別の表示項目（3.10）にも依存 | ― | 駅略称・無印の行先凡例を制御。ダイアログの入力欄は「駅略称の行先凡例を表示する」。凡例の対象は選択した時刻表に現れる行先 |
@@ -179,9 +179,9 @@ OuDiaExcelの駅時刻表表示設定を管理する `TimetableDisplayConfig` �
 | `legend_label_font_color`（凡例ラベルの文字色） | `str` | `"FAFAFA"` | デザイン | 対象 | | ― | |
 | `legend_row_height`（凡例の行の高さ） | `float` | `24.2` | デザイン | 対象 | | ― | ダイアログは10.0〜100.0（0.1刻み） |
  
-### 3.11 新規追加項目（現行の`TimetableDisplayConfig`には存在しない）
+### 3.11 共通設定に追加した項目
  
-Web版にのみ存在する項目のうち、共通設定に取り込むのは`minute_color_mode`の1項目のみ（手順2で確定）。**未実装**。
+Web版にも存在する`minute_color_mode`を共通設定に追加した。WindowsダイアログとWeb版の変更は本実装の対象外。
  
 | フィールド名（日本語名称） | 型 | デフォルト | 分類 | プリセット | 参照・依存 | `None`の意味 | 備考 |
 |---|---|---|---|---|---|---|---|
@@ -189,11 +189,11 @@ Web版にのみ存在する項目のうち、共通設定に取り込むのは`m
  
 分の文字色の決定順（確定）：
  
-1. `minute_font_color`が明示されていれば、その色（`None`のまま共通モデルで保持し、実色に潰さない）。
-2. `train_type_colors`に色がある種別は、その種別色（`get_entry_font_settings`が上書き）。
+1. `train_type_colors`に該当種別の色があれば、その種別色（最後に上書き。明示色より優先）。
+2. 種別色がなく、`minute_font_color`が明示されていれば、その色（`None`のまま共通モデルで保持し、実色に潰さない）。
 3. 上記以外は、`legend`なら凡例の共通文字色（`legend_font_color`）、`custom`なら`train_font_color`。
  
-解決ロジックは共通の`get_entry_font_settings`に置く。Webのフォーム操作中のJSプレビューも同じ規則に合わせる。
+解決ロジックは共通の`get_entry_font_settings`に置く。Webのフォーム操作中のJSプレビューとの整合は別作業とする。
  
 #### 共通設定に取り込まない項目
  
@@ -218,7 +218,7 @@ Web版にのみ存在する項目のうち、共通設定に取り込むのは`m
   - `independent`、許可外の値、参照の循環は、その項目自身の独立設定にフォールバックする。
 - 個別設定が`None`のときのフォールバック：
   - `destination_*`・`train_type_*` → `metadata_font_name`、`metadata_font_size`、`train_font_color`
-  - `minute_*` → `minute_font_name`、`minute_font_size`、`minute_font_color`。分色が`None`なら`train_font_color`
+  - `minute_*` → `minute_font_name`、`minute_font_size`、`minute_font_color`。分色が`None`なら`minute_color_mode`に従い`legend_font_color`または`train_font_color`
 - 最後に`train_type_colors[train_type_index]`があれば、その色で解決済みの文字色を上書きする。
  
 ### 4.3 メソッド（JSON保存対象外）
@@ -294,10 +294,10 @@ Web版にのみ存在する項目のうち、共通設定に取り込むのは`m
  
 | 項目 | 状態 |
 |---|---|
-| `TimetableDisplayConfig`のフィールド確認 | 完了（76フィールド） |
+| `TimetableDisplayConfig`のフィールド確認 | 完了（77フィールド） |
 | 設定項目一覧の更新（手順1） | 本版で完了（レビュー待ち） |
 | 公式プリセットの保持項目（6項目）のコメント・テスト整備 | 完了 |
-| 共通設定モデルの仕様整理（手順2） | 完了（`minute_color_mode`のみ追加） |
+| 共通設定モデルへの`minute_color_mode`追加 | 完了（77番目のフィールド） |
 | `None`の描画仕様の整理（手順3） | 未着手 |
 | プリセットJSON v2の仕様策定（手順4） | 未着手 |
 | テスト方針の整理（手順5） | 未着手 |

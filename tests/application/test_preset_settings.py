@@ -81,6 +81,7 @@ def test_save_and_load_preset(oud2_path: Path) -> None:
         train_type_fills={0: "FFFF00"},
         train_type_visible={0: True, 2: False},
         train_type_column_visible={2: True},
+        minute_color_mode="legend",
     )
     config.title_border = BorderConfig(
         top=BorderSideConfig(True, "FF0000", "medium"),
@@ -94,6 +95,11 @@ def test_save_and_load_preset(oud2_path: Path) -> None:
     save_presets(oud2_path, [preset])
     loaded = load_presets(oud2_path)
 
+    presets_path = oud2_path.with_name(
+        f"{oud2_path.name}.presets.json"
+    )
+    saved_data = json.loads(presets_path.read_text(encoding="utf-8"))
+    assert saved_data["version"] == 1
     assert loaded == [preset]
     assert loaded[0].config == config
     assert isinstance(loaded[0].config.title_border, BorderConfig)
@@ -104,6 +110,7 @@ def test_save_and_load_preset(oud2_path: Path) -> None:
     assert loaded[0].config.train_separator == config.train_separator
     assert loaded[0].config.train_type_colors == {0: "008000", 2: "0000FF"}
     assert loaded[0].config.train_type_column_visible == {2: True}
+    assert loaded[0].config.minute_color_mode == "legend"
 
 
 def test_apply_official_preset_preserves_train_type_settings() -> None:
@@ -512,6 +519,7 @@ def test_missing_display_config_field_uses_default(
 ) -> None:
     config = asdict(TimetableDisplayConfig(show_destination=False))
     del config["title_font_size"]
+    del config["minute_color_mode"]
     _write_single_preset(oud2_path, config)
 
     loaded = load_presets(oud2_path)[0].config
@@ -520,6 +528,18 @@ def test_missing_display_config_field_uses_default(
     assert loaded.show_destination is False
     assert loaded.up_header_text == "上り"
     assert loaded.down_header_text == "下り"
+    assert loaded.minute_color_mode == "custom"
+
+
+def test_preset_rejects_non_string_minute_color_mode(
+    oud2_path: Path,
+) -> None:
+    config = asdict(TimetableDisplayConfig())
+    config["minute_color_mode"] = 1
+    _write_single_preset(oud2_path, config)
+
+    with pytest.raises(ValueError):
+        load_presets(oud2_path)
 
 
 def test_missing_direction_header_text_uses_defaults_in_old_preset(

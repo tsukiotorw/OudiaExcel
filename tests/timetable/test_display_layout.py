@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import fields, replace
 from itertools import product
 
 from src.application.station_timetable import generate_station_timetable
@@ -268,6 +268,94 @@ def test_entry_font_modes_resolve_independent_and_linked_styles() -> None:
         11,
         "00AA00",
     )
+
+
+def test_minute_color_mode_resolves_color_precedence() -> None:
+    assert TimetableDisplayConfig().minute_color_mode == "custom"
+    config = TimetableDisplayConfig(
+        train_font_color="111111",
+        legend_font_color="222222",
+    )
+    assert fields(TimetableDisplayConfig)[-1].name == "minute_color_mode"
+    assert len(fields(TimetableDisplayConfig)) == 77
+    index = 4
+
+    for mode in ("legend", "custom"):
+        config.minute_color_mode = mode
+        config.train_type_colors[index] = "00AA00"
+        config.minute_font_color = "ABCDEF"
+        assert config.get_entry_font_settings("minute", index)[2] == "00AA00"
+
+        config.minute_font_color = None
+        assert config.get_entry_font_settings("minute", index)[2] == "00AA00"
+        del config.train_type_colors[index]
+
+        config.minute_font_color = "ABCDEF"
+        assert config.get_entry_font_settings("minute", index)[2] == "ABCDEF"
+
+        config.minute_font_color = None
+        expected_fallback = (
+            "222222" if mode == "legend" else "111111"
+        )
+        assert (
+            config.get_entry_font_settings("minute", index)[2]
+            == expected_fallback
+        )
+
+    config.minute_color_mode = "invalid"
+    config.minute_font_color = None
+    assert config.get_entry_font_settings("minute", index)[2] == "111111"
+
+
+def test_minute_color_mode_treats_empty_minute_font_color_as_unset() -> None:
+    config = TimetableDisplayConfig(
+        train_font_color="111111",
+        legend_font_color="222222",
+        minute_font_color="",
+    )
+    index = 4
+
+    config.minute_color_mode = "custom"
+    assert config.get_entry_font_settings("minute", index)[2] == "111111"
+
+    config.minute_color_mode = "legend"
+    assert config.get_entry_font_settings("minute", index)[2] == "222222"
+
+    # 種別色がある場合は、空文字でも種別色が優先される
+    config.train_type_colors[index] = "00AA00"
+    for mode in ("legend", "custom"):
+        config.minute_color_mode = mode
+        assert config.get_entry_font_settings("minute", index)[2] == "00AA00"
+
+
+def test_minute_font_modes_keep_linked_settings_before_type_color_override() -> None:
+    config = TimetableDisplayConfig(
+        destination_font_name="Destination Font",
+        destination_font_size=9,
+        destination_font_color="112233",
+        train_type_font_name="Train Type Font",
+        train_type_font_size=11,
+        train_type_font_color="445566",
+        train_type_colors={4: "00AA00"},
+        legend_font_color="222222",
+        train_font_color="111111",
+    )
+
+    for color_mode in ("legend", "custom"):
+        config.minute_color_mode = color_mode
+        config.minute_font_mode = "destination"
+        assert config.get_entry_font_settings("minute", 4) == (
+            "Destination Font",
+            9,
+            "00AA00",
+        )
+
+        config.minute_font_mode = "train_type"
+        assert config.get_entry_font_settings("minute", 4) == (
+            "Train Type Font",
+            11,
+            "00AA00",
+        )
 
 
 def test_merge_timetable_hours_unifies_and_orders_asymmetric_hours(

@@ -97,6 +97,7 @@ def test_save_and_load_display_config(
         train_type_font_color="445566",
         train_type_font_mode="destination",
         minute_font_mode="train_type",
+        minute_color_mode="legend",
         show_destination=False,
         show_destination_legend=False,
         use_train_type_short_name=True,
@@ -139,6 +140,8 @@ def test_save_and_load_display_config(
     assert loaded.train_type_font_color == "445566"
     assert loaded.train_type_font_mode == "destination"
     assert loaded.minute_font_mode == "train_type"
+    assert loaded.minute_color_mode == "legend"
+    assert loaded.minute_font_color is None
     assert loaded.up_header_text == "上り"
     assert loaded.down_header_text == "下り"
 
@@ -197,6 +200,7 @@ def test_old_display_config_uses_direction_header_defaults(
     assert loaded.header_font_size == 14
     assert loaded.up_header_text == "上り"
     assert loaded.down_header_text == "下り"
+    assert loaded.minute_color_mode == "custom"
 
 
 def test_old_display_config_keeps_common_header_fill(
