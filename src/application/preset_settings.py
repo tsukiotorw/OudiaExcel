@@ -8,17 +8,15 @@ import os
 
 import secrets
 import stat
-import types
-from dataclasses import asdict, dataclass, field, fields, is_dataclass
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import Any, Union, get_args, get_origin, get_type_hints
+from typing import Any
 
+from src.application.preset_validation import validate_config_field
 from src.application.station_alias_settings import (
     _display_config_from_dict,
 )
 from src.timetable.display_config import (
-    BorderConfig,
-    BorderSideConfig,
     TimetableDisplayConfig,
     normalize_striped_train_fill,
 )
@@ -117,97 +115,21 @@ def _validate_extra_config_value(value: object, path: str) -> None:
         raise _invalid_data(path)
 
 
-def _validate_typed_value(value: Any, expected_type: Any, path: str) -> None:
-    """型注釈に従ってJSON値を再帰的に検証する。"""
-    origin = get_origin(expected_type)
-
-    if origin in (Union, types.UnionType):
-        if not any(
-            _matches_type(value, option, path)
-            for option in get_args(expected_type)
-        ):
-            raise _invalid_data(path)
-        return
-
-    if origin is dict:
-        if type(value) is not dict:
-            raise _invalid_data(path)
-        key_type, item_type = get_args(expected_type)
-        for key, item in value.items():
-            _validate_typed_value(key, key_type, f"{path} のキー")
-            _validate_typed_value(item, item_type, path)
-        return
-
-    if isinstance(expected_type, type) and is_dataclass(expected_type):
-        if type(value) is not dict:
-            raise _invalid_data(path)
-
-        dataclass_fields = fields(expected_type)
-        hints = get_type_hints(expected_type)
-        for item in dataclass_fields:
-            if item.name in value:
-                _validate_typed_value(
-                    value[item.name],
-                    hints[item.name],
-                    f"{path}.{item.name}",
-                )
-        return
-
-    if expected_type is Any:
-        return
-
-    if expected_type is float:
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise _invalid_data(path)
-        return
-
-    if expected_type is int:
-        if type(value) is not int:
-            raise _invalid_data(path)
-        return
-
-    if type(value) is not expected_type:
-        raise _invalid_data(path)
-
-
-def _matches_type(value: Any, expected_type: Any, path: str) -> bool:
-    try:
-        _validate_typed_value(value, expected_type, path)
-    except ValueError:
-        return False
-    return True
-
-
-def _validate_border_keys(config: dict[str, Any]) -> None:
-    config_types = get_type_hints(TimetableDisplayConfig)
-    border_fields = {item.name for item in fields(BorderConfig)}
-    side_fields = {item.name for item in fields(BorderSideConfig)}
-
-    for name, value in config.items():
-        expected_type = config_types.get(name)
-        if expected_type is BorderConfig and type(value) is dict:
-            if any(key not in border_fields for key in value):
-                raise _invalid_data(f"config.{name}")
-
-            for side_name, side_value in value.items():
-                if type(side_value) is dict and any(
-                    key not in side_fields for key in side_value
-                ):
-                    raise _invalid_data(f"config.{name}.{side_name}")
-        elif expected_type is BorderSideConfig and type(value) is dict:
-            if any(key not in side_fields for key in value):
-                raise _invalid_data(f"config.{name}")
-
-
 def _validated_display_config(value: Any) -> TimetableDisplayConfig:
     """既知の表示設定を検証し、既存の復元処理でオブジェクト化する。"""
     if type(value) is not dict:
         raise _invalid_data("config")
 
+    config_field_names = {
+        item.name for item in fields(TimetableDisplayConfig)
+    }
     normalized = {
         name: item
         for name, item in value.items()
-        if name not in _TRAIN_TYPE_CONFIG_FIELDS
+        if (
+            name in config_field_names
+            and name not in _TRAIN_TYPE_CONFIG_FIELDS
+        )
     }
 
     # 旧形式のbool値を新形式の文字列に正規化する。
@@ -216,23 +138,11 @@ def _validated_display_config(value: Any) -> TimetableDisplayConfig:
             normalized["striped_train_fill"]
         )
 
-    # float型フィールドに整数が指定されていた場合はfloatに正規化する。
-    config_hints = get_type_hints(TimetableDisplayConfig)
-    for name, expected_type in config_hints.items():
-        if name not in normalized or expected_type is not float:
-            continue
-
-        number = normalized[name]
-        if isinstance(number, int) and not isinstance(number, bool):
-            normalized[name] = float(number)
-
-    _validate_border_keys(normalized)
-    _validate_typed_value(
-        normalized,
-        TimetableDisplayConfig,
-        "config",
-    )
-    return _display_config_from_dict(normalized)
+    validated = {
+        name: validate_config_field(name, item)
+        for name, item in normalized.items()
+    }
+    return _display_config_from_dict(validated)
 
 
 def _validated_preset(
@@ -454,12 +364,6 @@ def _serialize_presets(presets: list[Preset]) -> list[dict[str, Any]]:
         config_data = asdict(preset.config)
         for name in _TRAIN_TYPE_CONFIG_FIELDS:
             config_data.pop(name)
-
-        _validate_typed_value(
-            config_data,
-            TimetableDisplayConfig,
-            "config",
-        )
 
         entry = {
             "id": preset.id,

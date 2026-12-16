@@ -956,6 +956,41 @@ def test_known_display_config_type_mismatch_is_rejected(
 
 
 @pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("title_font_color", "#AABBCC"),
+        ("legend_row_height", 101),
+        ("show_destination", 1),
+        ("minute_color_mode", "invalid"),
+        ("title_border", {"top": {"style": "invalid"}}),
+    ],
+)
+def test_common_config_validation_rejects_invalid_values_on_load(
+    oud2_path: Path,
+    field: str,
+    value: object,
+) -> None:
+    config = asdict(TimetableDisplayConfig())
+    config[field] = value
+    _write_single_preset(oud2_path, config)
+
+    with pytest.raises(ValueError):
+        load_presets(oud2_path)
+
+
+def test_load_normalizes_lowercase_config_color(
+    oud2_path: Path,
+) -> None:
+    config = asdict(TimetableDisplayConfig())
+    config["title_font_color"] = "a1b2c3"
+    _write_single_preset(oud2_path, config)
+
+    loaded = load_presets(oud2_path)[0].config
+
+    assert loaded.title_font_color == "A1B2C3"
+
+
+@pytest.mark.parametrize(
     ("value", "expected"),
     [
         (24, 24.0),
@@ -1140,6 +1175,59 @@ def test_invalid_data_is_rejected_before_save(oud2_path: Path) -> None:
         save_presets(oud2_path, duplicate_presets)
 
     assert path.read_text(encoding="utf-8") == original_text
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("title_font_color", "#AABBCC"),
+        ("legend_row_height", 101),
+        ("minute_color_mode", "invalid"),
+        ("title_border", {"top": {"color": "#000000"}}),
+    ],
+)
+def test_common_config_validation_rejects_invalid_values_before_save(
+    oud2_path: Path,
+    field: str,
+    value: object,
+) -> None:
+    path = oud2_path.with_name(f"{oud2_path.name}.presets.json")
+    original_text = json.dumps({"version": 2, "presets": []})
+    path.write_text(original_text, encoding="utf-8")
+
+    config = TimetableDisplayConfig()
+    setattr(config, field, value)
+    preset = Preset("invalid", "不正な設定", None, config)
+
+    with pytest.raises(ValueError):
+        save_presets(oud2_path, [preset])
+
+    assert path.read_text(encoding="utf-8") == original_text
+    assert list(path.parent.glob(f".{path.name}.*.tmp")) == []
+
+
+def test_save_normalizes_lowercase_color_and_integer_float_field(
+    oud2_path: Path,
+) -> None:
+    config = TimetableDisplayConfig(
+        title_font_color="a1b2c3",
+        legend_row_height=24,
+    )
+
+    save_presets(
+        oud2_path,
+        [Preset("normalized", "正規化", None, config)],
+    )
+
+    path = oud2_path.with_name(f"{oud2_path.name}.presets.json")
+    saved_config = json.loads(path.read_text(encoding="utf-8"))[
+        "presets"
+    ][0]["config"]
+    assert saved_config["title_font_color"] == "A1B2C3"
+    assert saved_config["legend_row_height"] == 24.0
+    assert type(saved_config["legend_row_height"]) is float
+    assert config.title_font_color == "a1b2c3"
+    assert type(config.legend_row_height) is int
 
 
 def test_presets_do_not_change_station_settings(
