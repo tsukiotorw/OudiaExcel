@@ -10,7 +10,9 @@ from src.models.timetable import (
 )
 from src.models.train_type import TrainType
 from src.timetable.display_config import TimetableDisplayConfig
+from src.timetable.display_layout import HourSlot
 from src.ui.display_config_dialog import DisplayConfigDialog
+from src.ui.preview_item import PreviewItem
 from src.ui.timetable_preview import TimetablePreview
 
 
@@ -269,3 +271,150 @@ def test_draw_direction_uses_direction_header_fill(
     )
 
     assert canvas.rectangle_items[0]["fill"] == expected
+
+
+@pytest.mark.parametrize("striped_train_fill", ["none", "both", "metadata", "minute"])
+@pytest.mark.parametrize("direction", ["up", "down"])
+@pytest.mark.parametrize("hour", [4, 5])
+@pytest.mark.parametrize("train_fill", [None, "DDEEFF"])
+def test_draw_direction_applies_striped_train_fill_modes(
+    striped_train_fill: str,
+    direction: str,
+    hour: int,
+    train_fill: str | None,
+) -> None:
+    entry = _timetable().up[0].entries[0]
+    slot = HourSlot(
+        hour=hour,
+        down_entries=[entry] if direction == "down" else [],
+        up_entries=[entry] if direction == "up" else [],
+        down_present=direction == "down",
+        up_present=direction == "up",
+    )
+    config = TimetableDisplayConfig(
+        striped_train_fill=striped_train_fill,
+        train_fill=train_fill,
+        train_type_fills={entry.train_type.index: "C0FFEE"},
+        up_timetable_fill="112233",
+        up_timetable_alt_fill="445566",
+        down_timetable_fill="778899",
+        down_timetable_alt_fill="AABBCC",
+    )
+    canvas = _Canvas()
+    preview = SimpleNamespace(
+        canvas=canvas,
+        display_config=config,
+        _HEADER_HEIGHT=TimetablePreview._HEADER_HEIGHT,
+        _cell_width=TimetablePreview._CELL_WIDTH,
+        _to_tk_color=lambda color: color,
+        _draw_border=lambda *_args: None,
+        _draw_entry_text=lambda **_kwargs: None,
+        _get_row_heights=lambda count, _config: [1] * count,
+    )
+
+    TimetablePreview._draw_direction(
+        preview,
+        x=0,
+        y=0,
+        width=TimetablePreview._CELL_WIDTH,
+        title="direction",
+        slots=[slot],
+        direction=direction,
+        include_hour_column=False,
+        row_counts=[2],
+    )
+
+    train_fills = [
+        item["fill"]
+        for item in canvas.rectangle_items
+        if item.get("tags") == (PreviewItem.TRAIN,)
+    ]
+
+    alternate = (hour - 4) % 24 == 0
+    direction_fill = (
+        ("AABBCC" if alternate else "778899")
+        if direction == "down"
+        else ("445566" if alternate else "112233")
+    )
+    basic_fill = train_fill or (
+        "778899" if direction == "down" else "112233"
+    )
+    expected_metadata_fill = (
+        direction_fill
+        if striped_train_fill in {"both", "metadata"}
+        else "C0FFEE"
+    )
+    expected_minute_fill = (
+        direction_fill
+        if striped_train_fill in {"both", "minute"}
+        else basic_fill
+    )
+
+    assert train_fills == [
+        expected_metadata_fill,
+        expected_minute_fill,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("striped_train_fill", "expected_metadata_fill", "expected_minute_fill"),
+    [
+        ("metadata", "AABBCC", "FEDCBA"),
+        ("minute", "C0FFEE", "AABBCC"),
+    ],
+)
+def test_draw_direction_preserves_fill_priority_around_striping(
+    striped_train_fill: str,
+    expected_metadata_fill: str,
+    expected_minute_fill: str,
+) -> None:
+    entry = _timetable().down[0].entries[0]
+    slot = HourSlot(
+        hour=4,
+        down_entries=[entry],
+        up_entries=[],
+        down_present=True,
+        up_present=False,
+    )
+    config = TimetableDisplayConfig(
+        striped_train_fill=striped_train_fill,
+        train_type_fills={entry.train_type.index: "C0FFEE"},
+        train_type_minute_highlight_enabled={entry.train_type.index: True},
+        train_type_minute_highlight_fills={entry.train_type.index: "FEDCBA"},
+        down_timetable_fill="778899",
+        down_timetable_alt_fill="AABBCC",
+    )
+    canvas = _Canvas()
+    preview = SimpleNamespace(
+        canvas=canvas,
+        display_config=config,
+        _HEADER_HEIGHT=TimetablePreview._HEADER_HEIGHT,
+        _cell_width=TimetablePreview._CELL_WIDTH,
+        _to_tk_color=lambda color: color,
+        _draw_border=lambda *_args: None,
+        _draw_entry_text=lambda **_kwargs: None,
+        _get_row_heights=lambda count, _config: [1] * count,
+    )
+
+    TimetablePreview._draw_direction(
+        preview,
+        x=0,
+        y=0,
+        width=TimetablePreview._CELL_WIDTH,
+        title="down",
+        slots=[slot],
+        direction="down",
+        include_hour_column=False,
+        row_counts=[2],
+    )
+
+    train_fills = [
+        item["fill"]
+        for item in canvas.rectangle_items
+        if item.get("tags") == (PreviewItem.TRAIN,)
+    ]
+
+    assert train_fills == [
+        expected_metadata_fill,
+        expected_minute_fill,
+    ]

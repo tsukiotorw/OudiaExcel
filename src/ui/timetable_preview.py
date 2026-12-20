@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import tkinter as tk
 from tkinter import ttk
 
@@ -8,6 +10,8 @@ from src.ui.preview_item import PreviewItem
 
 from src.timetable.display_config import (
     BorderConfig,
+    STRIPED_TRAIN_FILL_METADATA,
+    STRIPED_TRAIN_FILL_NONE,
     TimetableDisplayConfig,
 )
 from src.timetable.display_layout import (
@@ -417,6 +421,14 @@ class TimetablePreview(tk.Frame):
     ) -> None:
         """下り・上りの時刻表を描画する。"""
         config = self.display_config
+        striped_fill_config = replace(
+            config,
+            striped_train_fill=STRIPED_TRAIN_FILL_METADATA,
+        )
+        unstriped_fill_config = replace(
+            config,
+            striped_train_fill=STRIPED_TRAIN_FILL_NONE,
+        )
         # ヘッダ
         self.canvas.create_rectangle(
             x,
@@ -524,7 +536,7 @@ class TimetablePreview(tk.Frame):
                     )
 
                     if use_striped_fill:
-                        fill_color = config.get_entry_fill(
+                        fill_color = striped_fill_config.get_entry_fill(
                             slot.hour,
                             direction,
                         )
@@ -535,7 +547,7 @@ class TimetablePreview(tk.Frame):
                             )
                             if "minute" in kinds
                             else (type_fill if kinds else None)
-                        ) or config.get_entry_fill(
+                        ) or unstriped_fill_config.get_entry_fill(
                             slot.hour,
                             direction,
                         )
