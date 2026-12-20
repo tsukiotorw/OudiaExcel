@@ -14,7 +14,10 @@ from src.models.timetable import (
 )
 from src.models.train_type import TrainType
 
-from src.timetable.display_config import TimetableDisplayConfig
+from src.timetable.display_config import (
+    DEFAULT_HEADER_FILL,
+    TimetableDisplayConfig,
+)
 from src.timetable.display_layout import (
     HourSlot,
     get_entry_layout,
@@ -159,7 +162,7 @@ class ExcelWriter:
                 column=hour_columns[0],
             )
             header_cell.fill = self._create_fill(
-                self.display_config.header_fill
+                self.display_config.header_fill or DEFAULT_HEADER_FILL
             ) or PatternFill()
             header_cell.border = self._create_border(
                 self.display_config.header_border
@@ -295,7 +298,9 @@ class ExcelWriter:
             else self.display_config.down_header_fill
         )
         header_fill = self._create_fill(
-            direction_fill or self.display_config.header_fill
+            direction_fill
+            or self.display_config.header_fill
+            or DEFAULT_HEADER_FILL
         )
 
         for column in range(start_column, end_column + 1):

@@ -10,6 +10,7 @@ from src.ui.preview_item import PreviewItem
 
 from src.timetable.display_config import (
     BorderConfig,
+    DEFAULT_HEADER_FILL,
     STRIPED_TRAIN_FILL_METADATA,
     STRIPED_TRAIN_FILL_NONE,
     TimetableDisplayConfig,
@@ -442,7 +443,7 @@ class TimetablePreview(tk.Frame):
                     else config.down_header_fill
                 )
                 or config.header_fill
-            ) or "#D9EAD3",
+            ) or f"#{DEFAULT_HEADER_FILL}",
             outline="",
             tags=(PreviewItem.HEADER,),
         )

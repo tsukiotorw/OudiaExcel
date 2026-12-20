@@ -489,6 +489,118 @@ def test_write_direction_header_falls_back_to_common_fill(
         "FFD9EAD3"
     )
 
+
+def test_write_direction_headers_use_default_fill(
+    parsed_railway: Railway,
+    tmp_path,
+) -> None:
+    station = parsed_railway.stations[1]
+    timetable = StationTimetableGenerator(parsed_railway).generate(station)
+    display_config = TimetableDisplayConfig(
+        header_fill=None,
+        up_header_fill=None,
+        down_header_fill=None,
+    )
+    output_path = tmp_path / "default_header_fill.xlsx"
+
+    ExcelWriter(display_config).write(timetable, output_path)
+
+    worksheet = load_workbook(output_path)[timetable.station_name]
+    columns = _direction_columns(timetable, display_config)
+
+    assert worksheet.cell(
+        row=3,
+        column=columns["up_header"],
+    ).fill.fgColor.rgb == "FFD9EAD3"
+    assert worksheet.cell(
+        row=3,
+        column=columns["down_header"],
+    ).fill.fgColor.rgb == "FFD9EAD3"
+
+
+@pytest.mark.parametrize(
+    (
+        "header_fill",
+        "up_header_fill",
+        "down_header_fill",
+        "expected_up",
+        "expected_down",
+    ),
+    [
+        ("AABBCC", "CFE2F3", "FCE5CD", "FFCFE2F3", "FFFCE5CD"),
+        ("AABBCC", None, None, "FFAABBCC", "FFAABBCC"),
+        ("AABBCC", "", None, "FFAABBCC", "FFAABBCC"),
+        ("", "", "", "FFD9EAD3", "FFD9EAD3"),
+    ],
+)
+def test_write_direction_header_fill_priority_and_empty_fallbacks(
+    parsed_railway: Railway,
+    tmp_path,
+    header_fill: str,
+    up_header_fill: str | None,
+    down_header_fill: str | None,
+    expected_up: str,
+    expected_down: str,
+) -> None:
+    station = parsed_railway.stations[1]
+    timetable = StationTimetableGenerator(parsed_railway).generate(station)
+    display_config = TimetableDisplayConfig(
+        header_fill=header_fill,
+        up_header_fill=up_header_fill,
+        down_header_fill=down_header_fill,
+    )
+    output_path = tmp_path / "header_fill_priority.xlsx"
+
+    ExcelWriter(display_config).write(timetable, output_path)
+
+    worksheet = load_workbook(output_path)[timetable.station_name]
+    columns = _direction_columns(timetable, display_config)
+
+    assert worksheet.cell(
+        row=3,
+        column=columns["up_header"],
+    ).fill.fgColor.rgb == expected_up
+    assert worksheet.cell(
+        row=3,
+        column=columns["down_header"],
+    ).fill.fgColor.rgb == expected_down
+
+
+@pytest.mark.parametrize(
+    ("header_fill", "expected_fill"),
+    [
+        ("A1B2C3", "FFA1B2C3"),
+        (None, "FFD9EAD3"),
+        ("", "FFD9EAD3"),
+    ],
+)
+def test_write_center_hour_header_uses_common_fill_or_default(
+    parsed_railway: Railway,
+    tmp_path,
+    header_fill: str | None,
+    expected_fill: str,
+) -> None:
+    station = parsed_railway.stations[1]
+    timetable = StationTimetableGenerator(parsed_railway).generate(station)
+    display_config = TimetableDisplayConfig(
+        hour_column_mode="center",
+        header_fill=header_fill,
+        up_header_fill="CFE2F3",
+        down_header_fill="FCE5CD",
+    )
+    output_path = tmp_path / "center_header_fill.xlsx"
+
+    ExcelWriter(display_config).write(timetable, output_path)
+
+    worksheet = load_workbook(output_path)[timetable.station_name]
+    columns = _direction_columns(timetable, display_config)
+
+    assert worksheet.cell(
+        row=3,
+        column=columns["up_hour"],
+    ).fill.fgColor.rgb == expected_fill
+
+
 def test_write_hour_display_config(
     parsed_railway: Railway,
     tmp_path,

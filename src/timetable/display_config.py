@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 
+DEFAULT_HEADER_FILL = "D9EAD3"
+
 STRIPED_TRAIN_FILL_NONE = "none"
 STRIPED_TRAIN_FILL_BOTH = "both"
 STRIPED_TRAIN_FILL_METADATA = "metadata"
