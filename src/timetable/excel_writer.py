@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -16,6 +17,7 @@ from src.models.train_type import TrainType
 
 from src.timetable.display_config import (
     DEFAULT_HEADER_FILL,
+    STRIPED_TRAIN_FILL_NONE,
     TimetableDisplayConfig,
 )
 from src.timetable.display_layout import (
@@ -418,6 +420,11 @@ class ExcelWriter:
         row_count: int,
         direction: str = "up",
     ) -> None:
+        unstriped_fill_config = replace(
+            self.display_config,
+            striped_train_fill=STRIPED_TRAIN_FILL_NONE,
+        )
+
         for column, entry in enumerate(entries, start=start_column):
             entry_rows = get_entry_layout(entry, self.display_config)
             for row_offset in range(row_count):
@@ -490,7 +497,10 @@ class ExcelWriter:
                     fill = (
                         minute_highlight_fill
                         or fill_color
-                        or config.get_entry_fill(hour, direction)
+                        or unstriped_fill_config.get_entry_fill(
+                            hour,
+                            direction,
+                        )
                     )
 
                 cell.fill = self._create_fill(fill) or PatternFill()

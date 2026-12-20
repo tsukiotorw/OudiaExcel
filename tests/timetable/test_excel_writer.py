@@ -1406,6 +1406,89 @@ def test_write_striped_fill_modes(
     ).fill.fgColor.rgb == expected_minute_5
 
 
+@pytest.mark.parametrize(
+    "striped_train_fill",
+    ["none", "both", "metadata", "minute"],
+)
+@pytest.mark.parametrize("direction", ["up", "down"])
+@pytest.mark.parametrize("hour", [4, 5])
+@pytest.mark.parametrize("train_fill", [None, "AA0000"])
+def test_write_striped_fill_modes_without_minute_highlight(
+    parsed_railway: Railway,
+    tmp_path,
+    striped_train_fill: str,
+    direction: str,
+    hour: int,
+    train_fill: str | None,
+) -> None:
+    station = parsed_railway.stations[1]
+    source = StationTimetableGenerator(parsed_railway).generate(station)
+    entry = _first_marked_entry(source.down)
+    timetable = StationTimetable(
+        station_name=source.station_name,
+        down=(
+            [TimetableHour(hour, [entry])]
+            if direction == "down"
+            else []
+        ),
+        up=(
+            [TimetableHour(hour, [entry])]
+            if direction == "up"
+            else []
+        ),
+        train_types=source.train_types,
+    )
+    config = TimetableDisplayConfig(
+        destination_position="top",
+        train_type_position="top",
+        striped_train_fill=striped_train_fill,
+        train_fill=train_fill,
+        train_type_fills={entry.train_type.index: "FFCC00"},
+        up_timetable_fill="112233",
+        up_timetable_alt_fill="445566",
+        down_timetable_fill="778899",
+        down_timetable_alt_fill="AABBCC",
+    )
+    output_path = tmp_path / "striped_fill_without_minute_highlight.xlsx"
+
+    ExcelWriter(config).write(timetable, output_path)
+
+    worksheet = load_workbook(output_path)[timetable.station_name]
+    train_column = _direction_columns(
+        timetable,
+        config,
+    )[f"{direction}_train"]
+
+    alternate = (hour - 4) % 24 == 0
+    direction_fill = (
+        ("AABBCC" if alternate else "778899")
+        if direction == "down"
+        else ("445566" if alternate else "112233")
+    )
+    basic_fill = train_fill or (
+        "778899" if direction == "down" else "112233"
+    )
+    expected_metadata_fill = (
+        direction_fill
+        if striped_train_fill in {"both", "metadata"}
+        else "FFCC00"
+    )
+    expected_minute_fill = (
+        direction_fill
+        if striped_train_fill in {"both", "minute"}
+        else basic_fill
+    )
+
+    assert worksheet.cell(
+        row=4,
+        column=train_column,
+    ).fill.fgColor.rgb == "FF" + expected_metadata_fill
+    assert worksheet.cell(
+        row=5,
+        column=train_column,
+    ).fill.fgColor.rgb == "FF" + expected_minute_fill
+
+
 def test_write_center_hour_column_merges_asymmetric_hours(
     parsed_railway: Railway,
     tmp_path,
