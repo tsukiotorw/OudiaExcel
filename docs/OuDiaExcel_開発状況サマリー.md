@@ -1,15 +1,15 @@
 # OuDiaExcel 開発状況サマリー
-最終更新：2026年12月11日
+最終更新：2026年12月21日
 
 ## 1. プロジェクト概要
 
 OuDiaSecondの`.oud2`ファイルを読み込み、駅時刻表を生成してExcelに出力するアプリケーション。
-Windowsデスクトップ版を開発した後、同等の機能をWeb版へ移植中。
+Windowsデスクトップ版を基準に、同等の機能をWeb版へ移植している。
 
 GitHub：
 https://github.com/tsukiotorw/OudiaExcel
 
-## 2. 現在の技術構成
+## 2. 技術構成
 
 | 項目 | 技術 |
 |---|---|
@@ -17,13 +17,14 @@ https://github.com/tsukiotorw/OudiaExcel
 | デスクトップUI | Tkinter |
 | Webバックエンド | FastAPI |
 | Webテンプレート | Jinja2 |
-| フロントエンド | HTML / CSS / JavaScript |
+| フロントエンド | HTML / CSS / JavaScript（`index.html`内のインラインJS） |
 | Excel出力 | openpyxl |
 | テスト | pytest |
 | バージョン管理 | GitHub |
 
 Web版の主なファイル：
 - `src/web/routes.py`
+- `src/web/settings.py`（サーバー側の設定JSON。廃止予定）
 - `src/web/templates/index.html`
 - `src/web/static/css/style.css`
 
@@ -32,68 +33,107 @@ Web版の主なファイル：
 
 ## 3. アプリケーションの基本構成
 
-基本的なデータ処理の流れ：
 OuDiaSecondファイル
-→ Reader
-→ Tokenizer
-→ SectionBuilder
-→ Parser
+→ Reader → Tokenizer → SectionBuilder → Parser
 → Domain Model
 → StationTimetableGenerator
 → StationTimetable
 → ExcelWriter
 
-Windows版とWeb版で共通のドメインモデル・アプリケーション層を活用する方針。
+Windows版とWeb版で、共通のドメインモデル・アプリケーション層を使う。
 
-## 4. 主なドメインモデル
+## 4. 主なドメインモデル・設定モデル
 
-- `Station`：駅情報。正式名称、略称、無印設定などを保持。
-- `Railway`：路線情報。駅・ダイヤなどを保持。
-- `Train`：列車情報。
-- `TrainType`：列車種別。
-- `StopTime`：停車時刻。
-- `TimetableEntry`：駅時刻表の各列車情報。
-- `StationTimetable`：駅時刻表。上下方向の情報を保持。
-- `Direction`：上り・下りの方向を表す。
+- `Station`、`Railway`、`Train`、`TrainType`、`StopTime`、`TimetableEntry`、`StationTimetable`、`Direction`
+- `TimetableDisplayConfig`：表示設定の共通モデル（77フィールド）。Windows版・Web版・Excel出力が共有する。
+- `Preset`：プリセット（`id`、`name`、`base_preset_id`、`config`、`extra_config`）。
 
 ## 5. Windows版の実装状況
 
-主な実装済み機能：
+実装済み：
+- `.oud2`読み込み、駅時刻表生成、駅選択・プレビュー、駅略称・無印設定（同名駅は連動）
+- 表示設定ダイアログ、列車種別の色・表示設定、行先表示・凡例、罫線・フォント等
+- Excel出力、PNG出力
+- プリセット機能（7章）
 
-- `.oud2`ファイル読み込み
-- 駅時刻表生成
-- 駅選択・プレビュー表示
-- 駅略称設定
-- 同名駅の略称連動
-- 無印設定
-- 表示設定ダイアログ
-- 列車種別の色・表示設定
-- 行先表示・凡例
-- 罫線・フォント等の表示設定
-- Excel出力
+## 6. Web版の実装状況
 
-Windows版はWeb版への機能移植元として扱う。
+### 実装済み
+- 列車情報の上下段レイアウト、時刻欄の位置（`hour_column_mode`）、列車欄の幅
+- 表示設定UIの6タブ化、PNG出力（ブラウザ内で生成）
+- フォント設定方式（`destination_font_mode`、`train_type_font_mode`、`minute_font_mode`）：入力欄、保存・復元、共通モデルへの反映、プレビュー、Excel出力まで移植済み
+- `striped_train_fill`の適用先をWindows版・Excelの仕様に合わせた（P2.2a）
+- `title_fill`と`hour_fill`のCSS黒背景の廃止、`hour_fill`の背景色の決定（P2.2b）
+- 表示設定のデフォルト値を`TimetableDisplayConfig()`に統一（P2.3）。`None`を実色に置き換えない。`train_fill_enabled`と`train_fill`を分離（無効にしても保存済みの色を保持）。`minute_color_mode`の既定値は`"custom"`。`show_station_legend`関連コードは`src/`から除去（`tests/web/test_routes.py`に、旧設定を無視する回帰テストが残る）
+- Excel出力：表示項目がないセルに背景色を設定しない（列車欄の交互背景を使わない設定のとき）
 
+### プレビューへの反映タイミング
 
-## 6. Web版の実装状況(追記・更新)
+即時反映（JS）：
+- タイトル、ヘッダー、時刻欄の、フォント・色・背景色・罫線
+- 列車欄の、各フォント（名前・サイズ・色）と`*_font_mode`、`minute_color_mode`、`train_font_color`、`train_fill_enabled`、`train_fill`、`striped_train_fill`、方向別の基本色・交互色、列車種別の略称、種別の色・背景色・分強調色
+- 凡例の、表示・フォント・色・背景・高さ・罫線、種別ごとの凡例表示
 
-### 2026年12月時点の完了項目
-- 列車情報の上下段レイアウト(`timetable_layout`、可変行数、行高、分罫線は分セルの上端)
-- 時刻欄の位置(`hour_column_mode`:separate / center)。centerは共通CSS Gridで「上り・時刻欄・下り」。900px以下は各方向の左端に時刻欄を表示(Windows版との既知の差)
-- 列車欄の幅(`train_column_width`、1〜50、0.5刻み、72×値÷7 px)。3構造(separate、center PC幅、center 900px以下)とExcel出力に反映
-- 表示設定UIの6タブ化(駅設定・タイトル・ヘッダ・時刻欄・列車欄・凡例)、`active_tab` による保存後のタブ維持
-- PNG出力:スクロールで隠れた部分を含めて出力(クローン展開方式)
-- Excel出力:列車レイアウト設定(位置、順序、上段・下段の高さ)の反映漏れを修正
+保存後に反映（サーバー往復が必要）：
+- `show_destination`、`train_type_column_visible_{index}`
+- `destination_position`、`train_type_position`、`metadata_order`、`train_upper_row_height`、`train_lower_row_height`
+- `hour_column_mode`、`train_column_width`
+- 駅略称・無印設定（同名駅の入力欄を同期するJSはあるが、プレビューの描画更新はない）
 
-### 保存後反映の設定(JSの即時反映なし)
-行先の表示、列車種別セルの表示、行先・種別の位置、表示順、上段・下段の高さ、時刻欄の位置、列車欄の幅
+### 未実装
+- プリセット機能
+- サーバー側設定JSONの廃止、`Railway`の期限付き管理、所有確認、アップロード上限（P2.4）
 
-## 7. 次の作業(更新)
-- フォント設定方式(`destination_font_mode`、`train_type_font_mode`、`minute_font_mode`)のWeb版への移植。Windows版にあるが、Webに入力欄・復元がなく、Excelは既定値のまま出力される
-- Excel出力:Windows版との実出力の比較確認(罫線・書式の細部)
-- 未使用の可能性がある `timetable_border_color`、`timetable_border_width` の扱いの確認(優先度低)
+## 7. 共通設定モデルとプリセット（Step4）
 
-## 9. 直近の開発状態
-- pytest:251 passed, 2 skipped
-- Web版のブラウザ表示:確認済み
-- 次の作業:フォント設定方式の移植に向けた事前調査
+### 共通設定モデル
+- `minute_color_mode`（`legend`／`custom`、既定`"custom"`）を追加済み。分の文字色の決定順は、種別色、`minute_font_color`（空文字は未設定）、モード別（`legend`は`legend_font_color`、`custom`は`train_font_color`）。
+- `train_fill_enabled`、`show_station_legend`は共通設定に取り込まない。後者はWindowsの`show_destination_legend`と機能が重複する。
+- `use_train_type_short_name`はデザイン設定として、プリセット対象。
+
+### プリセットJSON v2（Windows版で実装済み）
+- `version: 2`のみ。v1は読み込み拒否。公式プリセットJSON（`keio.json`、`jr_east.json`）は`version: 2`で、中身は空（`presets: []`）。
+- 列車種別インデックス依存の6項目（`train_type_colors`、`train_type_fills`、`train_type_visible`、`train_type_column_visible`、`train_type_minute_highlight_enabled`、`train_type_minute_highlight_fills`）は、プリセットに含めない。定義は`_TRAIN_TYPE_CONFIG_FIELDS`の1か所。読み込み時は無視し、適用時は現在値を保持する。
+- 未知の項目は、`config`直下のものを`Preset.extra_config`に保持して書き戻す（表示設定には適用しない）。罫線の入れ子の未知キーは拒否。
+- 検証は`src/application/preset_validation.py`（`CONFIG_FIELD_RULES`、`TYPE_ONLY_FIELDS`）。範囲・許可値・色・罫線・`version`を、不正なら拒否する。
+- 適用は`apply_preset(current_config, preset)`（公式・ユーザー共通。独立したオブジェクトを返す）。`apply_official_preset`は互換のため残し、共通処理を呼ぶ。
+- 駅略称・無印設定は、プリセットに含めない。
+
+## 8. `None`の描画と`striped_train_fill`の仕様
+
+仕様の正本は`docs/design/TimetableDisplayConfig_設定項目一覧.md`の5章。
+- `title_fill=None`：塗りなし。
+- `header_fill`、`up_header_fill`、`down_header_fill`：方向別、共通、`D9EAD3`（`DEFAULT_HEADER_FILL`）の順。Excelの中央時刻列ヘッダーは、共通、`D9EAD3`の順。
+- `hour_fill=None`：時刻表本体の背景色。
+- `striped_train_fill`の適用先（`none`：なし、`both`：行先・種別と分、`metadata`：行先・種別のみ、`minute`：分のみ）。Windowsプレビュー（P2.1b）、Excel（P2.1c）、Web（P2.2a）に反映済み。交互対象の行は、交互色が種別色・分強調色より優先される。
+
+## 9. 関連ドキュメント（`docs/design/`）
+
+- `TimetableDisplayConfig_設定項目一覧.md`：全フィールドの型・既定値・分類・プリセット対象・`None`の意味
+- `プリセットJSON_v2仕様.md`：プリセットJSON v2の仕様（実装済み。見出しの「（案）」の表記を外す作業が残っている）
+- `development_environment_guide.md`：AIツールの利用方針（§9）に、Copilotの利用が反映されていない。更新が必要
+
+## 10. 今後の予定
+
+| 区分 | 内容 |
+|---|---|
+| P2.4 | Web：サーバー側設定JSONの廃止、`Railway`の期限付き管理（メモリのみ）、所有確認、アップロード上限、Cookieの`secure` |
+| P2.5 | Webのプリセット機能：ダウンロード／アップロード（正式な保存）、`localStorage`による作業復元。Windows版の検証・適用処理を再利用 |
+| P2.6 | Windowsの保存先変更：`%APPDATA%`をやめ、ユーザー選択のフォルダへ。**設計が未決**（ダイヤ固有設定の保存先とキー、保存対象の範囲、既存データの移行、`.oudproj`との整合） |
+| 周辺機能 | プリセットの削除・名前変更・インポート／エクスポートUI、`base_preset_id`の運用 |
+| 公式プリセット | 京王電鉄風、JR東日本風の具体的な設定値（現在は空） |
+| 小作業 | `.gitignore`への一時ディレクトリの追加、開発環境手順書の更新、仕様書の「（案）」表記の削除 |
+| 低優先度 | `timetable_border_color`、`timetable_border_width`の用途の確認（現状、ダイアログ・プレビュー・Excel・Webから参照なし。削除せず保持） |
+
+## 11. 既知の制約・課題
+
+- Excel出力：同じセルに複数項目（行先と列車種別など）が入る場合、フォントは先頭項目のものがセル全体に使われる（共通の`ExcelWriter`の制約。リッチテキストで解消可能）。
+- Web：Windowsにある、フォント設定方式の循環を防ぐ選択肢の動的制限がない（循環しても、独立設定にフォールバックするため表示は壊れない）。優先度は低い。
+- 実機確認が必要：WebとWindowsの見た目の比較、Excelの罫線・書式の細部。
+
+## 12. 直近の開発状態
+
+- pytest：454 passed, 2 skipped（作業ツリーはクリーン）
+- 直近の完了：P2.1（Windows・Excelの`None`の描画）、P2.2a、P2.2b、P2.3、Excel出力の空欄セル背景色の修正
+- 次の作業：P2.4（Webのサーバー側設定JSON廃止と`Railway`の管理）
+- 
