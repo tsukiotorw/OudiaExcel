@@ -1,4 +1,5 @@
 import re
+from dataclasses import fields
 from io import BytesIO
 from pathlib import Path
 
@@ -85,6 +86,7 @@ def _render_layout_page(
     train_type_column_visible: dict | None = None,
     hour_column_mode: str = "separate",
     display_settings_overrides: dict | None = None,
+    legacy_legend_settings: dict | None = None,
 ) -> str:
     railway_id = "layout-html-test"
     file_key = "layout-html-file"
@@ -101,6 +103,7 @@ def _render_layout_page(
     )
     settings = {
         "display_settings": display_settings,
+        "legend_settings": legacy_legend_settings or {},
     }
     monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
     monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
@@ -289,9 +292,138 @@ def test_display_config_defaults_title_and_hour_fill_to_none() -> None:
     assert config.hour_font_color == "000000"
 
 
+def test_empty_web_settings_match_model_defaults() -> None:
+    expected = TimetableDisplayConfig()
+    actual = routes._display_config_from_settings({})
+
+    assert actual == expected
+    for item in fields(expected):
+        assert type(getattr(actual, item.name)) is type(
+            getattr(expected, item.name)
+        )
+
+
+@pytest.mark.parametrize(
+    ("train_settings", "expected_fill"),
+    [
+        ({}, None),
+        ({"train_fill": "A1B2C3"}, "A1B2C3"),
+        ({"train_fill": "FAFAFA"}, None),
+        (
+            {
+                "train_fill": "A1B2C3",
+                "train_fill_enabled": False,
+            },
+            None,
+        ),
+        (
+            {
+                "train_fill": "FAFAFA",
+                "train_fill_enabled": True,
+            },
+            "FAFAFA",
+        ),
+        (
+            {
+                "train_fill": "not-a-color",
+                "train_fill_enabled": True,
+            },
+            None,
+        ),
+    ],
+)
+def test_display_config_train_fill_defaults_and_legacy_settings(
+    train_settings: dict,
+    expected_fill: str | None,
+) -> None:
+    config = routes._display_config_from_settings(
+        {"display_settings": {"train": train_settings}}
+    )
+
+    assert config.train_fill == expected_fill
+
+
+@pytest.mark.parametrize(
+    ("train_settings", "expected_color", "is_enabled"),
+    [
+        ({}, "#FAFAFA", False),
+        (
+            {
+                "train_fill": "A1B2C3",
+                "train_fill_enabled": False,
+            },
+            "#A1B2C3",
+            False,
+        ),
+    ],
+)
+def test_train_fill_form_keeps_swatch_and_disabled_saved_color(
+    monkeypatch,
+    parsed_railway,
+    train_settings: dict,
+    expected_color: str,
+    is_enabled: bool,
+) -> None:
+    html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        _layout_timetable(up_entries=[_layout_entry()]),
+        train_settings=train_settings,
+    )
+    fill_input = html.split('id="train_fill"', 1)[1].split(">", 1)[0]
+    enabled_input = html.split(
+        'id="train_fill_enabled"',
+        1,
+    )[1].split(">", 1)[0]
+
+    assert f'value="{expected_color}"' in fill_input
+    assert ("checked" in enabled_input) is is_enabled
+
+
+def test_web_form_defaults_follow_model_font_settings(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        _layout_timetable(up_entries=[_layout_entry()]),
+    )
+
+    assert re.search(
+        r'name="metadata_font_size"[^>]+value="6"',
+        html,
+    )
+    assert re.search(
+        r'name="minute_font_size"[^>]+value="10"',
+        html,
+    )
+    assert re.search(
+        r'<option\s+value="custom"\s+selected',
+        html,
+    )
+
+
+def test_explicit_none_and_missing_optional_settings_use_model_defaults() -> None:
+    missing = routes._display_config_from_settings({})
+    explicit_none = routes._display_config_from_settings(
+        {
+            "display_settings": {
+                "header": {"fill": None},
+                "train": {"minute_font_color": None},
+            }
+        }
+    )
+
+    assert missing.header_fill is None
+    assert explicit_none.header_fill is None
+    assert missing.minute_font_color is None
+    assert explicit_none.minute_font_color is None
+
+
 @pytest.mark.parametrize(
     ("fill", "expected_fill"),
-    [(None, None), ("a1b2c3", "A1B2C3")],
+    [(None, None), ("", None), ("a1b2c3", "A1B2C3")],
 )
 def test_display_config_preserves_hour_fill(
     fill: str | None,
@@ -440,7 +572,7 @@ def test_css_does_not_force_background_on_title_or_hour_cells() -> None:
         assert "background" not in rule.group(1)
 
 
-def test_display_config_uses_default_header_fill_and_legacy_settings() -> None:
+def test_display_config_uses_model_header_fill_and_legacy_settings() -> None:
     config = routes._display_config_from_settings(
         {
             "display_settings": {
@@ -458,10 +590,60 @@ def test_display_config_uses_default_header_fill_and_legacy_settings() -> None:
     assert config.down_header_fill is None
 
     default_config = routes._display_config_from_settings({})
-    assert default_config.header_fill == "D9EAD3"
+    assert default_config.header_fill is None
     assert default_config.header_font_color == "FAFAFA"
     assert default_config.up_header_fill is None
     assert default_config.down_header_fill is None
+
+
+def test_default_header_fill_remains_available_to_preview_css() -> None:
+    css_path = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "web"
+        / "static"
+        / "css"
+        / "style.css"
+    )
+    css = css_path.read_text(encoding="utf-8")
+    rule = re.search(r"\.direction-title\s*\{([^}]*)\}", css)
+
+    assert rule is not None
+    assert "background: #d9ead3;" in rule.group(1)
+
+
+def test_legacy_station_legend_setting_is_ignored(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        _layout_timetable(up_entries=[_layout_entry()]),
+        legacy_legend_settings={"show_station_legend": True},
+    )
+
+    assert "show_station_legend" not in html
+
+
+def test_web_preview_respects_destination_legend_visibility(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        _layout_timetable(up_entries=[_layout_entry()]),
+        display_settings_overrides={
+            "legend": {"show_destination_legend": False},
+        },
+    )
+
+    assert re.search(
+        r'id="up-destination-legend"\s+'
+        r'class="destination-legend is-hidden"',
+        html,
+    )
 
 
 def test_display_config_train_layout_defaults_and_saved_values() -> None:
@@ -581,7 +763,9 @@ def test_display_config_minute_font_color_falls_back_to_legacy_mode() -> None:
             }
         }
     )
-    assert config.minute_font_color == "ABCDEF"
+    assert config.minute_font_color is None
+    assert config.minute_color_mode == "legend"
+    assert config.get_entry_font_settings("minute", 0)[2] == "ABCDEF"
 
     config = routes._display_config_from_settings(
         {
@@ -594,7 +778,9 @@ def test_display_config_minute_font_color_falls_back_to_legacy_mode() -> None:
             }
         }
     )
-    assert config.minute_font_color == "123456"
+    assert config.minute_font_color is None
+    assert config.minute_color_mode == "custom"
+    assert config.get_entry_font_settings("minute", 0)[2] == "123456"
 
 
 def test_display_config_train_column_width_defaults_and_saved_value() -> None:
@@ -1894,7 +2080,69 @@ def test_settings_individual_fonts_preserve_missing_and_clear_empty(
     assert config.train_type_font_name == "Saved Train Type"
     assert config.train_type_font_size is None
     assert config.train_type_font_color == "445566"
-    assert config.minute_font_color == "000000"
+    assert config.minute_font_color is None
+
+
+@pytest.mark.parametrize(
+    ("saved_train_settings", "submitted_fill", "expected_fill"),
+    [
+        (
+            {
+                "train_fill": "A1B2C3",
+                "train_fill_enabled": False,
+            },
+            None,
+            "A1B2C3",
+        ),
+        (
+            {
+                "train_fill": "A1B2C3",
+                "train_fill_enabled": False,
+            },
+            "invalid-color",
+            "A1B2C3",
+        ),
+        ({}, None, None),
+    ],
+)
+def test_settings_save_train_fill_preserves_saved_color_or_none(
+    parsed_railway,
+    monkeypatch,
+    saved_train_settings: dict,
+    submitted_fill: str | None,
+    expected_fill: str | None,
+) -> None:
+    railway_id = "train-fill-save-test"
+    file_key = "train-fill-save-file"
+    saved_settings = {
+        "display_settings": {"train": dict(saved_train_settings)},
+    }
+    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
+    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    monkeypatch.setattr(
+        routes,
+        "load_station_settings",
+        lambda *_args: saved_settings,
+    )
+    monkeypatch.setattr(
+        routes,
+        "save_station_settings",
+        lambda **kwargs: saved_settings.update(kwargs),
+    )
+
+    form_data = {
+        "railway_id": railway_id,
+        "station_index": str(parsed_railway.stations[0].index),
+    }
+    if submitted_fill is not None:
+        form_data["train_fill"] = submitted_fill
+
+    response = TestClient(app).post("/settings", data=form_data)
+
+    assert response.status_code == 200
+    train_settings = saved_settings["display_settings"]["train"]
+    assert train_settings["train_fill"] == expected_fill
+    assert train_settings["train_fill_enabled"] is False
 
 
 def test_settings_save_new_display_controls(
@@ -1903,7 +2151,11 @@ def test_settings_save_new_display_controls(
 ) -> None:
     railway_id = "settings-test"
     file_key = "settings-test-file"
-    saved_settings = {}
+    saved_settings = {
+        "legend_settings": {
+            "show_station_legend": True,
+        }
+    }
     train_type_index = parsed_railway.train_types[0].index
     monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
     monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
@@ -1953,6 +2205,7 @@ def test_settings_save_new_display_controls(
     )
 
     assert response.status_code == 200
+    assert "show_station_legend" not in saved_settings["legend_settings"]
     display_settings = saved_settings["display_settings"]
     assert display_settings["header"]["font_name"] == "Web Header"
     assert display_settings["header"]["font_color"] == "102030"

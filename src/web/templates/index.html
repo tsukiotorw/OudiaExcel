@@ -1453,7 +1453,7 @@
                                                 data-train-type-index="{{ entry.train_type_index }}"
                                                 data-hour-row-index="{{ row_index }}"
                                                 data-hour-row-count="{{ hour.row_count }}"
-                                                style="grid-row: {{ grid_row.value + row_index }}; grid-column: {{ column_offset + loop.index }}; --train-row-height: {{ hour.row_heights[row_index] }}pt; {% if cell_has_minute %}font-family: '{{ train_display_settings.minute_font_name }}', sans-serif; font-size: {{ train_display_settings.minute_font_size }}px; color: #{{ train_display_settings.resolved_minute_font_color }};{% else %}font-family: '{{ train_display_settings.metadata_font_name }}', sans-serif; font-size: {{ train_display_settings.metadata_font_size }}px;{% endif %}"
+                                                style="grid-row: {{ grid_row.value + row_index }}; grid-column: {{ column_offset + loop.index }}; --train-row-height: {{ hour.row_heights[row_index] }}pt; {% if cell_has_minute %}font-family: '{{ train_display_settings.minute_font_name }}', sans-serif; font-size: {{ train_display_settings.minute_font_size }}px;{% else %}font-family: '{{ train_display_settings.metadata_font_name }}', sans-serif; font-size: {{ train_display_settings.metadata_font_size }}px;{% endif %}"
                                             >{% for item in row_items %}{% if not loop.first %} {% endif %}<span class="{% if item.kind == 'destination' %}destination{% elif item.kind == 'train_type' %}train-type{% else %}minute{% endif %}"{% if item.font_name is defined %} style="font-family: '{{ item.font_name }}', sans-serif; font-size: {{ item.font_size }}px; color: #{{ item.font_color }};"{% elif item.kind == 'train_type' %} style="color: #{{ train_type_colors.get(entry.train_type_index, '000000') }};"{% endif %}{% if item.kind == 'train_type' %} data-train-type-index="{{ entry.train_type_index }}" data-full-name="{{ item.full_name }}" data-short-name="{{ item.short_name or item.full_name }}"{% endif %}>{% if item.kind == 'minute' %}{{ "%02d"|format(item.value) }}{% else %}{{ item.value }}{% endif %}</span>{% endfor %}</div>
                                         {% endfor %}
                                         {% for i in range((center_counts.up if direction == "up" else center_counts.down) - entries|length) %}
@@ -1557,7 +1557,7 @@
                                                 data-direction="{{ direction }}"
                                                 data-hour="{{ hour.hour }}"
                                                 data-train-type-index="{{ entry.train_type_index }}"
-                                                style="{% if cell_has_minute %}font-family: '{{ train_display_settings.minute_font_name }}', sans-serif; font-size: {{ train_display_settings.minute_font_size }}px; color: #{{ train_display_settings.resolved_minute_font_color }};{% else %}font-family: '{{ train_display_settings.metadata_font_name }}', sans-serif; font-size: {{ train_display_settings.metadata_font_size }}px;{% endif %}"
+                                                style="{% if cell_has_minute %}font-family: '{{ train_display_settings.minute_font_name }}', sans-serif; font-size: {{ train_display_settings.minute_font_size }}px;{% else %}font-family: '{{ train_display_settings.metadata_font_name }}', sans-serif; font-size: {{ train_display_settings.metadata_font_size }}px;{% endif %}"
                                             >{% for item in row_items %}{% if not loop.first %} {% endif %}<span class="{% if item.kind == 'destination' %}destination{% elif item.kind == 'train_type' %}train-type{% else %}minute{% endif %}"{% if item.font_name is defined %} style="font-family: '{{ item.font_name }}', sans-serif; font-size: {{ item.font_size }}px; color: #{{ item.font_color }};"{% elif item.kind == 'train_type' %} style="color: #{{ train_type_colors.get(entry.train_type_index, '000000') }};"{% endif %}{% if item.kind == 'train_type' %} data-train-type-index="{{ entry.train_type_index }}" data-full-name="{{ item.full_name }}" data-short-name="{{ item.short_name or item.full_name }}"{% endif %}>{% if item.kind == 'minute' %}{{ "%02d"|format(item.value) }}{% else %}{{ item.value }}{% endif %}</span>{% endfor %}</td>
                                             {% endfor %}
 
@@ -2043,7 +2043,7 @@
                 );
                 fontSize = getFontSize(
                     destinationFontSize,
-                    getFontSize(metadataFontSize, 9)
+                    getFontSize(metadataFontSize, 6)
                 );
                 fontColor = getColor(
                     destinationFontColor,
@@ -2056,7 +2056,7 @@
                 );
                 fontSize = getFontSize(
                     trainTypeFontSize,
-                    getFontSize(metadataFontSize, 9)
+                    getFontSize(metadataFontSize, 6)
                 );
                 fontColor = getColor(
                     trainTypeFontColor,
@@ -2067,7 +2067,7 @@
                     minuteFontName,
                     "源ノ角ゴシック JP"
                 );
-                fontSize = getFontSize(minuteFontSize, 9);
+                fontSize = getFontSize(minuteFontSize, 10);
                 const legacyMinuteColor =
                     minuteColorMode && minuteColorMode.value === "legend"
                         ? getColor(legendFontColor, "#000000")

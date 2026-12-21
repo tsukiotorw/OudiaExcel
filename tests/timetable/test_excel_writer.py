@@ -1030,6 +1030,28 @@ def test_write_timetable_without_legend_items_does_not_add_legend(
     )
 
 
+def test_write_destination_legend_visibility_preserves_train_type_legend(
+    tmp_path,
+) -> None:
+    timetable = _legend_timetable(1, 2, 0)
+    output_path = tmp_path / "hidden_destination_legend.xlsx"
+
+    ExcelWriter(
+        TimetableDisplayConfig(show_destination_legend=False)
+    ).write(timetable, output_path)
+
+    worksheet = load_workbook(output_path)[timetable.station_name]
+    values = [
+        cell.value
+        for row in worksheet.iter_rows()
+        for cell in row
+        if isinstance(cell.value, str)
+    ]
+
+    assert "Train type 0" in values
+    assert not any("＝" in value for value in values)
+
+
 @pytest.mark.parametrize(
     ("destination_position", "train_type_position", "order"),
     [
@@ -1242,6 +1264,51 @@ def test_write_striped_and_train_type_fills(
     ExcelWriter(config).write(timetable, output_path)
     worksheet = load_workbook(output_path)[timetable.station_name]
     assert worksheet.cell(row=4, column=down_train_column).fill.fgColor.rgb == "FFFAFAFA"
+
+
+def test_write_unstriped_empty_train_cell_has_no_background_fill(
+    parsed_railway: Railway,
+    tmp_path,
+) -> None:
+    station = parsed_railway.stations[1]
+    source = StationTimetableGenerator(parsed_railway).generate(station)
+    entry = _first_marked_entry(source.down)
+    timetable = StationTimetable(
+        station_name=source.station_name,
+        down=[TimetableHour(4, [entry])],
+        up=[],
+        train_types=source.train_types,
+    )
+    config = TimetableDisplayConfig(
+        show_destination=False,
+        train_type_position="bottom",
+        striped_train_fill="none",
+        down_timetable_fill="112233",
+        train_type_fills={entry.train_type.index: "FFCC00"},
+        train_type_minute_highlight_enabled={
+            entry.train_type.index: True,
+        },
+        train_type_minute_highlight_fills={
+            entry.train_type.index: "FFF2CC",
+        },
+    )
+    output_path = tmp_path / "unstriped_empty_train_cell.xlsx"
+
+    ExcelWriter(config).write(timetable, output_path)
+
+    worksheet = load_workbook(output_path)[timetable.station_name]
+    train_column = _direction_columns(timetable, config)["down_train"]
+
+    assert worksheet.cell(row=4, column=train_column).value is None
+    assert worksheet.cell(row=4, column=train_column).fill.fill_type is None
+    assert (
+        worksheet.cell(row=5, column=train_column).fill.fgColor.rgb
+        == "FFFFF2CC"
+    )
+    assert (
+        worksheet.cell(row=6, column=train_column).fill.fgColor.rgb
+        == "FFFFCC00"
+    )
 
 
 def test_write_direction_colors_and_minute_highlight(

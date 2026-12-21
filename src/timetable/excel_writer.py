@@ -503,7 +503,8 @@ class ExcelWriter:
                         )
                     )
 
-                cell.fill = self._create_fill(fill) or PatternFill()
+                if kinds:
+                    cell.fill = self._create_fill(fill) or PatternFill()
 
                 cell.alignment = Alignment(
                     horizontal="center",

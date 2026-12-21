@@ -511,10 +511,10 @@ def _display_config_from_settings(
         display_settings,
         "title",
         {
-            "font_name": "源ノ角ゴシック JP",
-            "font_size": 14,
-            "font_color": "000000",
-            "fill": None,
+            "font_name": config.title_font_name,
+            "font_size": config.title_font_size,
+            "font_color": config.title_font_color,
+            "fill": config.title_fill,
         },
     )
     saved_title = display_settings.get("title", {})
@@ -533,10 +533,10 @@ def _display_config_from_settings(
         display_settings,
         "header",
         {
-            "font_name": "源ノ角ゴシック JP Heavy",
-            "font_size": 12,
-            "font_color": "FAFAFA",
-            "fill": "D9EAD3",
+            "font_name": config.header_font_name,
+            "font_size": config.header_font_size,
+            "font_color": config.header_font_color,
+            "fill": config.header_fill,
             "up_header_text": config.up_header_text,
             "down_header_text": config.down_header_text,
         },
@@ -557,10 +557,10 @@ def _display_config_from_settings(
         display_settings,
         "hour",
         {
-            "font_name": "源ノ角ゴシック JP Heavy",
-            "font_size": 10,
-            "font_color": "000000",
-            "fill": None,
+            "font_name": config.hour_font_name,
+            "font_size": config.hour_font_size,
+            "font_color": config.hour_font_color,
+            "fill": config.hour_fill,
         },
     )
     config.hour_font_name = hour["font_name"]
@@ -575,7 +575,7 @@ def _display_config_from_settings(
         hour_column_mode
         if isinstance(hour_column_mode, str)
         and hour_column_mode in {"separate", "center"}
-        else "separate"
+        else config.hour_column_mode
     )
 
     timetable_settings = display_settings.get("timetable", {})
@@ -583,19 +583,19 @@ def _display_config_from_settings(
         timetable_settings = {}
     config.up_timetable_fill = _validated_color(
         timetable_settings.get("up_fill"),
-        "FAFAFA",
+        config.up_timetable_fill,
     )
     config.up_timetable_alt_fill = _validated_color(
         timetable_settings.get("up_alt_fill"),
-        "C8E6C9",
+        config.up_timetable_alt_fill,
     )
     config.down_timetable_fill = _validated_color(
         timetable_settings.get("down_fill"),
-        "FAFAFA",
+        config.down_timetable_fill,
     )
     config.down_timetable_alt_fill = _validated_color(
         timetable_settings.get("down_alt_fill"),
-        "C8E6C9",
+        config.down_timetable_alt_fill,
     )
 
     train_settings = display_settings.get("train", {})
@@ -639,10 +639,10 @@ def _display_config_from_settings(
         or config.train_lower_row_height
     )
     train_defaults = {
-        "metadata_font_name": "源ノ角ゴシック JP",
-        "metadata_font_size": 9,
-        "minute_font_name": "源ノ角ゴシック JP",
-        "minute_font_size": 9,
+        "metadata_font_name": config.metadata_font_name,
+        "metadata_font_size": config.metadata_font_size,
+        "minute_font_name": config.minute_font_name,
+        "minute_font_size": config.minute_font_size,
     }
     train_settings = {**train_defaults, **train_settings}
     for key in ("metadata_font_size", "minute_font_size"):
@@ -652,13 +652,19 @@ def _display_config_from_settings(
             size = train_defaults[key]
         train_settings[key] = size if 6 <= size <= 72 else train_defaults[key]
     config.metadata_font_name = str(
-        train_settings.get("metadata_font_name", "源ノ角ゴシック JP")
+        train_settings.get("metadata_font_name", config.metadata_font_name)
     )[:100]
-    config.metadata_font_size = train_settings.get("metadata_font_size", 9)
+    config.metadata_font_size = train_settings.get(
+        "metadata_font_size",
+        config.metadata_font_size,
+    )
     config.minute_font_name = str(
-        train_settings.get("minute_font_name", "源ノ角ゴシック JP")
+        train_settings.get("minute_font_name", config.minute_font_name)
     )[:100]
-    config.minute_font_size = train_settings.get("minute_font_size", 9)
+    config.minute_font_size = train_settings.get(
+        "minute_font_size",
+        config.minute_font_size,
+    )
     for item in ("destination", "train_type"):
         setattr(
             config,
@@ -690,7 +696,7 @@ def _display_config_from_settings(
         )
     config.train_font_color = _validated_color(
         train_settings.get("train_font_color"),
-        "000000",
+        config.train_font_color,
     )
 
     train_fill_enabled = train_settings.get("train_fill_enabled")
@@ -703,24 +709,25 @@ def _display_config_from_settings(
             and legacy_fill.upper() != "FAFAFA"
         )
 
+    saved_train_fill = str(train_settings.get("train_fill") or "")
     config.train_fill = (
-        _validated_color(
-            train_settings.get("train_fill"),
-            "FAFAFA",
+        saved_train_fill.upper()
+        if (
+            train_fill_enabled
+            and re.fullmatch(r"[0-9A-Fa-f]{6}", saved_train_fill)
         )
-        if train_fill_enabled
         else None
     )
 
     config.show_destination = (
         train_settings.get("show_destination")
         if isinstance(train_settings.get("show_destination"), bool)
-        else True
+        else config.show_destination
     )
     config.use_train_type_short_name = (
         train_settings.get("use_train_type_short_name")
         if isinstance(train_settings.get("use_train_type_short_name"), bool)
-        else False
+        else config.use_train_type_short_name
     )
     saved_column_visibility = display_settings.get(
         "train_type_column_visible", {}
@@ -756,16 +763,16 @@ def _display_config_from_settings(
         )
 
     legend_defaults = {
-        "label_font_name": "源ノ角ゴシック JP Heavy",
-        "label_font_size": 8,
-        "label_font_color": "FFFFFF",
-        "label_fill": "000000",
-        "font_name": "源ノ角ゴシック JP",
-        "font_size": 8,
-        "fill": "FAFAFA",
-        "font_color": "000000",
-        "row_height": 24.2,
-        "show_destination_legend": True,
+        "label_font_name": config.legend_label_font_name,
+        "label_font_size": config.legend_label_font_size,
+        "label_font_color": config.legend_label_font_color,
+        "label_fill": config.legend_label_fill,
+        "font_name": config.legend_font_name,
+        "font_size": config.legend_font_size,
+        "fill": config.legend_fill,
+        "font_color": config.legend_font_color,
+        "row_height": config.legend_row_height,
+        "show_destination_legend": config.show_destination_legend,
     }
     saved_legend = display_settings.get("legend", {})
     if not isinstance(saved_legend, dict):
@@ -799,18 +806,17 @@ def _display_config_from_settings(
         legend_defaults["font_color"],
     )
 
-    minute_color_mode = train_settings.get("minute_color_mode", "legend")
+    minute_color_mode = train_settings.get(
+        "minute_color_mode",
+        config.minute_color_mode,
+    )
 
     if minute_color_mode not in ("legend", "custom"):
-        minute_color_mode = "legend"
+        minute_color_mode = config.minute_color_mode
 
-    config.minute_font_color = (
-        _optional_color(train_settings.get("minute_font_color"))
-        or (
-            config.legend_font_color
-            if minute_color_mode == "legend"
-            else config.train_font_color
-        )
+    config.minute_color_mode = minute_color_mode
+    config.minute_font_color = _optional_color(
+        train_settings.get("minute_font_color")
     )
 
     try:
@@ -823,17 +829,17 @@ def _display_config_from_settings(
     config.show_destination_legend = (
         legend["show_destination_legend"]
         if isinstance(legend["show_destination_legend"], bool)
-        else True
+        else config.show_destination_legend
     )
     config.show_legend = (
         display_settings.get("show_legend")
         if isinstance(display_settings.get("show_legend"), bool)
-        else True
+        else config.show_legend
     )
     config.show_train_type_legend = (
         display_settings.get("show_train_type_legend")
         if isinstance(display_settings.get("show_train_type_legend"), bool)
-        else True
+        else config.show_train_type_legend
     )
     config.show_up_destination_legend = (
         legend.get("show_up_destination_legend")
@@ -938,57 +944,54 @@ def _render_page(
     if not isinstance(legend_settings, dict):
         legend_settings = {}
 
-    show_legend = legend_settings.get("show_legend", True)
-    show_train_type_legend = legend_settings.get(
-        "show_train_type_legend",
-        True,
-    )
-    show_station_legend = legend_settings.get(
-        "show_station_legend",
-        True,
-    )
-
-    # 時刻表の表示設定
     display_settings = settings.get("display_settings", {})
     if not isinstance(display_settings, dict):
         display_settings = {}
 
     display_config = _display_config_from_settings(settings)
+    show_legend = legend_settings.get(
+        "show_legend",
+        display_config.show_legend,
+    )
+    show_train_type_legend = legend_settings.get(
+        "show_train_type_legend",
+        display_config.show_train_type_legend,
+    )
 
     header_display_settings = _load_style_settings(
         display_settings,
         "header",
         {
-            "font_name": "源ノ角ゴシック JP Heavy",
-            "font_size": 12,
-            "font_color": "FAFAFA",
-            "fill": "D9EAD3",
-            "up_header_text": "上り",
-            "down_header_text": "下り",
+            "font_name": display_config.header_font_name,
+            "font_size": display_config.header_font_size,
+            "font_color": display_config.header_font_color,
+            "fill": display_config.header_fill,
+            "up_header_text": display_config.up_header_text,
+            "down_header_text": display_config.down_header_text,
         },
     )
     hour_display_settings = _load_style_settings(
         display_settings,
         "hour",
         {
-            "font_name": "源ノ角ゴシック JP Heavy",
-            "font_size": 10,
-            "font_color": "000000",
-            "fill": None,
+            "font_name": display_config.hour_font_name,
+            "font_size": display_config.hour_font_size,
+            "font_color": display_config.hour_font_color,
+            "fill": display_config.hour_fill,
         },
     )
 
     legend_defaults = {
-        "label_font_name": "源ノ角ゴシック JP Heavy",
-        "label_font_size": 8,
-        "label_font_color": "FFFFFF",
-        "label_fill": "000000",
-        "font_name": "源ノ角ゴシック JP",
-        "font_size": 8,
-        "fill": "FAFAFA",
-        "font_color": "000000",
-        "row_height": 24.2,
-        "show_destination_legend": True,
+        "label_font_name": display_config.legend_label_font_name,
+        "label_font_size": display_config.legend_label_font_size,
+        "label_font_color": display_config.legend_label_font_color,
+        "label_fill": display_config.legend_label_fill,
+        "font_name": display_config.legend_font_name,
+        "font_size": display_config.legend_font_size,
+        "fill": display_config.legend_fill,
+        "font_color": display_config.legend_font_color,
+        "row_height": display_config.legend_row_height,
+        "show_destination_legend": display_config.show_destination_legend,
     }
     saved_legend_settings = display_settings.get("legend", {})
     if not isinstance(saved_legend_settings, dict):
@@ -1004,10 +1007,10 @@ def _render_page(
             size if 6 <= size <= 72 else legend_defaults[key]
         )
     for key, default in (
-        ("label_font_color", "FFFFFF"),
-        ("label_fill", "000000"),
-        ("font_color", "000000"),
-        ("fill", "FAFAFA"),
+        ("label_font_color", legend_defaults["label_font_color"]),
+        ("label_fill", legend_defaults["label_fill"]),
+        ("font_color", legend_defaults["font_color"]),
+        ("fill", legend_defaults["fill"]),
     ):
         legend_display_settings[key] = _validated_color(
             legend_display_settings.get(key),
@@ -1028,28 +1031,30 @@ def _render_page(
         else legend_defaults["row_height"]
     )
     if not isinstance(legend_display_settings["show_destination_legend"], bool):
-        legend_display_settings["show_destination_legend"] = True
+        legend_display_settings["show_destination_legend"] = (
+            display_config.show_destination_legend
+        )
 
     # 列車欄の表示設定
     train_display_defaults = {
-        "metadata_font_name": "源ノ角ゴシック JP",
-        "metadata_font_size": 9,
-        "minute_font_name": "源ノ角ゴシック JP",
-        "minute_font_size": 9,
-        "destination_font_name": None,
-        "destination_font_size": None,
-        "destination_font_color": None,
-        "train_type_font_name": None,
-        "train_type_font_size": None,
-        "train_type_font_color": None,
-        "minute_font_color": None,
-        "train_font_color": "000000",
-        "train_fill": "FAFAFA",
+        "metadata_font_name": display_config.metadata_font_name,
+        "metadata_font_size": display_config.metadata_font_size,
+        "minute_font_name": display_config.minute_font_name,
+        "minute_font_size": display_config.minute_font_size,
+        "destination_font_name": display_config.destination_font_name,
+        "destination_font_size": display_config.destination_font_size,
+        "destination_font_color": display_config.destination_font_color,
+        "train_type_font_name": display_config.train_type_font_name,
+        "train_type_font_size": display_config.train_type_font_size,
+        "train_type_font_color": display_config.train_type_font_color,
+        "minute_font_color": display_config.minute_font_color,
+        "train_font_color": display_config.train_font_color,
+        "train_fill": display_config.train_fill,
         "train_fill_enabled": False,
-        "minute_color_mode": "legend",
-        "striped_train_fill": "both",
-        "use_train_type_short_name": False,
-        "show_destination": True,
+        "minute_color_mode": display_config.minute_color_mode,
+        "striped_train_fill": display_config.striped_train_fill,
+        "use_train_type_short_name": display_config.use_train_type_short_name,
+        "show_destination": display_config.show_destination,
     }
 
     train_display_settings = {}
@@ -1119,18 +1124,18 @@ def _render_page(
     minute_color_mode = train_display_settings.get("minute_color_mode")
 
     if minute_color_mode not in ("legend", "custom"):
-        minute_color_mode = "legend"
+        minute_color_mode = display_config.minute_color_mode
 
     train_display_settings["minute_color_mode"] = minute_color_mode
 
     # 列車欄の交互背景色モードを検証
     striped_train_fill = train_display_settings.get(
         "striped_train_fill",
-        "both",
+        display_config.striped_train_fill,
     )
 
     if striped_train_fill not in ("none", "both", "metadata", "minute"):
-        striped_train_fill = "both"
+        striped_train_fill = display_config.striped_train_fill
 
     train_display_settings["striped_train_fill"] = striped_train_fill
 
@@ -1145,33 +1150,26 @@ def _render_page(
         train_display_settings["train_font_color"] = color.upper()
 
     # 共通背景色の検証
-    train_fill = str(train_display_settings.get("train_fill", ""))
-
-    if not re.fullmatch(r"[0-9A-Fa-f]{6}", train_fill):
-        train_display_settings["train_fill"] = "FAFAFA"
-    else:
+    saved_train_fill = str(saved_train_display.get("train_fill") or "")
+    train_fill = str(train_display_settings.get("train_fill") or "")
+    if re.fullmatch(r"[0-9A-Fa-f]{6}", train_fill):
         train_display_settings["train_fill"] = train_fill.upper()
+    else:
+        train_display_settings["train_fill"] = (
+            train_display_defaults["train_fill"]
+        )
 
     # 新設定がない場合は旧設定から有効・無効を判定する
     if "train_fill_enabled" not in saved_train_display:
         train_display_settings["train_fill_enabled"] = (
-            train_display_settings["train_fill"] != "FAFAFA"
+            bool(re.fullmatch(r"[0-9A-Fa-f]{6}", saved_train_fill))
+            and saved_train_fill.upper() != "FAFAFA"
         )
     elif not isinstance(
         train_display_settings["train_fill_enabled"],
         bool,
     ):
         train_display_settings["train_fill_enabled"] = False
-
-    # 分の個別文字色と旧設定からのフォールバック色を分ける
-    train_display_settings["resolved_minute_font_color"] = (
-        train_display_settings["minute_font_color"]
-        or (
-            legend_display_settings["font_color"]
-            if minute_color_mode == "legend"
-            else train_display_settings["train_font_color"]
-        )
-    )
 
     # 真偽値を検証
     for key in ("use_train_type_short_name", "show_destination"):
@@ -1212,10 +1210,10 @@ def _render_page(
 
     # タイトルの表示設定（未設定の場合は既定値を使用）
     title_settings = {
-        "fill": None,
-        "font_color": "000000",
-        "font_name": "源ノ角ゴシック JP",
-        "font_size": 14,
+        "fill": display_config.title_fill,
+        "font_color": display_config.title_font_color,
+        "font_name": display_config.title_font_name,
+        "font_size": display_config.title_font_size,
         "borders": {
             "top": {
                 "enabled": False,
@@ -1455,20 +1453,20 @@ def _render_page(
                 train_type_minute_highlight_fills[int(index)] = color.upper()
 
     timetable_display_defaults = {
-        "up_fill": "FAFAFA",
-        "up_alt_fill": "C8E6C9",
-        "down_fill": "FAFAFA",
-        "down_alt_fill": "C8E6C9",
+        "up_fill": display_config.up_timetable_fill,
+        "up_alt_fill": display_config.up_timetable_alt_fill,
+        "down_fill": display_config.down_timetable_fill,
+        "down_alt_fill": display_config.down_timetable_alt_fill,
     }
     timetable_display_settings = timetable_display_defaults.copy()
     saved_timetable_display = display_settings.get("timetable", {})
     if isinstance(saved_timetable_display, dict):
         timetable_display_settings.update(saved_timetable_display)
     for key, default in (
-        ("up_fill", "FAFAFA"),
-        ("up_alt_fill", "C8E6C9"),
-        ("down_fill", "FAFAFA"),
-        ("down_alt_fill", "C8E6C9"),
+        ("up_fill", display_config.up_timetable_fill),
+        ("up_alt_fill", display_config.up_timetable_alt_fill),
+        ("down_fill", display_config.down_timetable_fill),
+        ("down_alt_fill", display_config.down_timetable_alt_fill),
     ):
         timetable_display_settings[key] = _validated_color(
             timetable_display_settings.get(key),
@@ -1491,7 +1489,6 @@ def _render_page(
             error = "選択された駅が見つかりません。"
 
     train_type_legend = []
-    station_legend = []
     down_destination_legend = []
     up_destination_legend = []
 
@@ -1517,15 +1514,6 @@ def _render_page(
             }
             for train_type in railway.train_types
         ]
-
-        # 略称または無印が設定された駅だけを凡例に表示する
-        for station in railway.stations:
-            if station.is_no_mark:
-                station_legend.append(f"無印＝{station.name}")
-            elif station.short_name:
-                station_legend.append(
-                    f"{station.short_name}＝{station.name}"
-                )
 
     if timetable is not None:
         # 下り・上りそれぞれの行先凡例を作成する
@@ -1579,7 +1567,6 @@ def _render_page(
             ),
             "message": message,
             "train_type_legend": train_type_legend,
-            "station_legend": station_legend,
             "train_type_colors": train_type_colors,
             "train_type_fills": train_type_fills,
             "train_type_minute_highlight_enabled":
@@ -1589,7 +1576,6 @@ def _render_page(
             "timetable_display_settings": timetable_display_settings,
             "show_legend": show_legend,
             "show_train_type_legend": show_train_type_legend,
-            "show_station_legend": show_station_legend,
             "display_settings": display_settings,
             "active_tab": active_tab,
             "hour_column_mode": display_config.hour_column_mode,
@@ -1746,9 +1732,6 @@ async def save_settings(
         "show_train_type_legend": (
             form_data.get("show_train_type_legend") == "true"
         ),
-        "show_station_legend": (
-            form_data.get("show_station_legend") == "true"
-        ),
     }
 
     for station in railway.stations:
@@ -1810,8 +1793,8 @@ async def save_settings(
         )
 
     for key, default in (
-        ("metadata_font_name", "源ノ角ゴシック JP"),
-        ("minute_font_name", "源ノ角ゴシック JP"),
+        ("metadata_font_name", existing_config.metadata_font_name),
+        ("minute_font_name", existing_config.minute_font_name),
     ):
         submitted = str(form_data.get(key, "")).strip()
         train_display_settings[key] = submitted or saved_train_display.get(
@@ -1819,33 +1802,39 @@ async def save_settings(
         )
 
     minute_color_mode = str(
-        form_data.get("minute_color_mode", "legend")
+        form_data.get(
+            "minute_color_mode",
+            existing_config.minute_color_mode,
+        )
     )
 
     if minute_color_mode not in ("legend", "custom"):
         minute_color_mode = saved_train_display.get(
             "minute_color_mode",
-            "legend",
+            existing_config.minute_color_mode,
         )
 
     if minute_color_mode not in ("legend", "custom"):
-        minute_color_mode = "legend"
+        minute_color_mode = existing_config.minute_color_mode
 
     train_display_settings["minute_color_mode"] = minute_color_mode
 
     # 列車欄の交互背景色モード
     striped_train_fill = str(
-        form_data.get("striped_train_fill", "")
+        form_data.get(
+            "striped_train_fill",
+            existing_config.striped_train_fill,
+        )
     )
 
     if striped_train_fill not in ("none", "both", "metadata", "minute"):
         striped_train_fill = saved_train_display.get(
             "striped_train_fill",
-            "both",
+            existing_config.striped_train_fill,
         )
 
     if striped_train_fill not in ("none", "both", "metadata", "minute"):
-        striped_train_fill = "both"
+        striped_train_fill = existing_config.striped_train_fill
 
     train_display_settings["striped_train_fill"] = striped_train_fill
 
@@ -1854,35 +1843,18 @@ async def save_settings(
     )
 
     for key, default in (
-        ("metadata_font_size", 9),
-        ("minute_font_size", 9),
+        ("metadata_font_size", existing_config.metadata_font_size),
+        ("minute_font_size", existing_config.minute_font_size),
     ):
-        try:
-            size = int(form_data.get(key, default))
-        except (TypeError, ValueError):
-            size = saved_train_display.get(key, default)
-
-        if not 6 <= size <= 72:
-            size = saved_train_display.get(key, default)
-
-        train_display_settings[key] = size
-
-    for key, default in (
-        ("train_font_color", "000000"),
-        ("train_fill", "FAFAFA"),
-    ):
-        minute_color_mode = str(
-            form_data.get("minute_color_mode", "legend")
+        train_display_settings[key] = _valid_font_size(
+            form_data.get(key),
+            default,
         )
 
-        if minute_color_mode not in ("legend", "custom"):
-            minute_color_mode = saved_train_display.get(
-                "minute_color_mode",
-                "legend",
-            )
-
-        train_display_settings["minute_color_mode"] = minute_color_mode
-
+    for key, default in (
+        ("train_font_color", existing_config.train_font_color),
+        ("train_fill", existing_config.train_fill),
+    ):
         submitted = str(form_data.get(key, "")).strip()
 
         if re.fullmatch(r"#[0-9A-Fa-f]{6}", submitted):
@@ -1933,10 +1905,10 @@ async def save_settings(
 
     display_settings["train"] = train_display_settings
     timetable_fill_defaults = {
-        "up_fill": "FAFAFA",
-        "up_alt_fill": "C8E6C9",
-        "down_fill": "FAFAFA",
-        "down_alt_fill": "C8E6C9",
+        "up_fill": existing_config.up_timetable_fill,
+        "up_alt_fill": existing_config.up_timetable_alt_fill,
+        "down_fill": existing_config.down_timetable_fill,
+        "down_alt_fill": existing_config.down_timetable_alt_fill,
     }
     saved_timetable_display = display_settings.get("timetable", {})
     if not isinstance(saved_timetable_display, dict):
@@ -1973,21 +1945,21 @@ async def save_settings(
         (
             "header",
             {
-                "font_name": "源ノ角ゴシック JP Heavy",
-                "font_size": 12,
-                "font_color": "FAFAFA",
-                "fill": "0864C5",
-                "up_header_text": "上り",
-                "down_header_text": "下り",
+                "font_name": existing_config.header_font_name,
+                "font_size": existing_config.header_font_size,
+                "font_color": existing_config.header_font_color,
+                "fill": existing_config.header_fill,
+                "up_header_text": existing_config.up_header_text,
+                "down_header_text": existing_config.down_header_text,
             },
         ),
         (
             "hour",
             {
-                "font_name": "源ノ角ゴシック JP Heavy",
-                "font_size": 10,
-                "font_color": "000000",
-                "fill": None,
+                "font_name": existing_config.hour_font_name,
+                "font_size": existing_config.hour_font_size,
+                "font_color": existing_config.hour_font_color,
+                "fill": existing_config.hour_fill,
             },
         ),
     ):
@@ -2005,16 +1977,16 @@ async def save_settings(
     if not isinstance(saved_legend_display, dict):
         saved_legend_display = {}
     legend_display_defaults = {
-        "label_font_name": "源ノ角ゴシック JP Heavy",
-        "label_font_size": 8,
-        "label_font_color": "FFFFFF",
-        "label_fill": "000000",
-        "font_name": "源ノ角ゴシック JP",
-        "font_size": 8,
-        "fill": "FAFAFA",
-        "font_color": "000000",
-        "row_height": 24.2,
-        "show_destination_legend": True,
+        "label_font_name": existing_config.legend_label_font_name,
+        "label_font_size": existing_config.legend_label_font_size,
+        "label_font_color": existing_config.legend_label_font_color,
+        "label_fill": existing_config.legend_label_fill,
+        "font_name": existing_config.legend_font_name,
+        "font_size": existing_config.legend_font_size,
+        "fill": existing_config.legend_fill,
+        "font_color": existing_config.legend_font_color,
+        "row_height": existing_config.legend_row_height,
+        "show_destination_legend": existing_config.show_destination_legend,
     }
 
     def read_legend_font_name(field_name: str) -> str:
@@ -2029,24 +2001,10 @@ async def save_settings(
         )
 
     def read_legend_font_size(field_name: str) -> int:
-        try:
-            size = int(
-                form_data.get(
-                    field_name,
-                    legend_display_defaults[field_name],
-                )
-            )
-        except (TypeError, ValueError):
-            size = saved_legend_display.get(
-                field_name,
-                legend_display_defaults[field_name],
-            )
-        if not 6 <= size <= 72:
-            size = saved_legend_display.get(
-                field_name,
-                legend_display_defaults[field_name],
-            )
-        return size
+        return _valid_font_size(
+            form_data.get(field_name),
+            legend_display_defaults[field_name],
+        )
 
     def read_legend_color(field_name: str) -> str:
         submitted = str(form_data.get(field_name, "")).strip()
@@ -2059,12 +2017,15 @@ async def save_settings(
 
     try:
         legend_row_height = float(
-            form_data.get("legend_row_height", "24.2")
+            form_data.get(
+                "legend_row_height",
+                str(existing_config.legend_row_height),
+            )
         )
     except (TypeError, ValueError):
-        legend_row_height = saved_legend_display.get("row_height", 24.2)
+        legend_row_height = existing_config.legend_row_height
     if not 10 <= legend_row_height <= 100:
-        legend_row_height = saved_legend_display.get("row_height", 24.2)
+        legend_row_height = existing_config.legend_row_height
 
     display_settings["legend"] = {
         "label_font_name": read_legend_font_name("label_font_name"),
@@ -2126,7 +2087,10 @@ async def save_settings(
     if re.fullmatch(r"#[0-9A-Fa-f]{6}", submitted_font_color):
         title_font_color = submitted_font_color[1:].upper()
     else:
-        title_font_color = title_settings.get("font_color", "000000")
+        title_font_color = title_settings.get(
+            "font_color",
+            existing_config.title_font_color,
+        )
 
     # タイトルのフォント名を取得する
     submitted_font_name = str(
@@ -2136,17 +2100,31 @@ async def save_settings(
     title_font_name = (
         submitted_font_name[:100]
         if submitted_font_name
-        else title_settings.get("font_name", "源ノ角ゴシック JP")
+        else title_settings.get(
+            "font_name",
+            existing_config.title_font_name,
+        )
     )
 
     # タイトルのフォントサイズを取得する
     try:
-        title_font_size = int(form_data.get("title_font_size", "14"))
+        title_font_size = int(
+            form_data.get(
+                "title_font_size",
+                str(existing_config.title_font_size),
+            )
+        )
     except (TypeError, ValueError):
-        title_font_size = title_settings.get("font_size", 14)
+        title_font_size = title_settings.get(
+            "font_size",
+            existing_config.title_font_size,
+        )
 
     if not 6 <= title_font_size <= 72:
-        title_font_size = title_settings.get("font_size", 14)
+        title_font_size = title_settings.get(
+            "font_size",
+            existing_config.title_font_size,
+        )
 
     # タイトルの罫線設定を取得する
     saved_borders = title_settings.get("borders", {})
