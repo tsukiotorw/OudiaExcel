@@ -1925,55 +1925,46 @@
                 'input[name^="train_type_minute_highlight_fill_hex_"]'
             );
 
+        function isStripedTrainFillForCell(cell, mode) {
+            const isMinuteRow = cell.classList.contains("minute-cell");
+            return mode === "both" ||
+                (mode === "metadata" && !isMinuteRow) ||
+                (mode === "minute" && isMinuteRow);
+        }
+
         function getEntryFill(cell) {
             const mode = stripedTrainFill
                 ? stripedTrainFill.value
                 : "both";
-
             const direction = cell.dataset.direction === "down"
                 ? "down"
                 : "up";
 
-            const hour = Number(cell.dataset.hour);
+            if (isStripedTrainFillForCell(cell, mode)) {
+                const hour = Number(cell.dataset.hour);
+                const parityHour =
+                    hour >= 0 && hour <= 23
+                        ? (hour - 4 + 24) % 24
+                        : hour;
+                const isAlternate = parityHour % 2 === 0;
+                const selectedFill = direction === "down"
+                    ? (isAlternate ? downAltFill : downFill)
+                    : (isAlternate ? upAltFill : upFill);
 
-            // 交互背景色の判定
-            const parityHour =
-                hour >= 0 && hour <= 23
-                    ? (hour - 4 + 24) % 24
-                    : hour;
-
-            const isAlternate = parityHour % 2 === 0;
-
-            // 交互背景色を使用しない場合
-            if (mode === "none") {
-                if (
-                    trainFillEnabled &&
-                    trainFillEnabled.checked &&
-                    trainFill &&
-                    trainFill.value
-                ) {
-                    return trainFill.value;
-                }
-
-                return direction === "down"
-                    ? (downFill ? downFill.value : "")
-                    : (upFill ? upFill.value : "");
+                return selectedFill ? selectedFill.value : "";
             }
 
-            // 交互背景色を使用する場合
-            const baseFill = direction === "down"
-                ? downFill
-                : upFill;
+            if (
+                trainFillEnabled &&
+                trainFillEnabled.checked &&
+                trainFill &&
+                trainFill.value
+            ) {
+                return trainFill.value;
+            }
 
-            const alternateFill = direction === "down"
-                ? downAltFill
-                : upAltFill;
-
-            const selectedFill = isAlternate
-                ? alternateFill
-                : baseFill;
-
-            return selectedFill ? selectedFill.value : "";
+            const baseFill = direction === "down" ? downFill : upFill;
+            return baseFill ? baseFill.value : "";
         }
 
         function getFontName(control, fallback) {
@@ -2130,19 +2121,15 @@
                     )
                     : null;
 
+                const useStripedFill =
+                    isStripedTrainFillForCell(cell, mode);
                 const useTrainTypeFill =
                     cell.dataset.rowKind === "metadata" &&
-                    (mode === "none" || mode === "metadata") &&
                     trainTypeFill &&
                     trainTypeFill.dataset.hasValue === "true";
 
                 cell.style.backgroundColor =
-                    useTrainTypeFill
-                        ? trainTypeFill.value
-                        : getEntryFill(cell);
-
-                cell.style.backgroundColor =
-                    useTrainTypeFill
+                    !useStripedFill && useTrainTypeFill
                         ? trainTypeFill.value
                         : getEntryFill(cell);
             });
@@ -2174,7 +2161,7 @@
                     : "both";
 
                 const useMinuteHighlight =
-                    (mode === "none" || mode === "minute") &&
+                    !isStripedTrainFillForCell(cell, mode) &&
                     highlightEnabled &&
                     highlightEnabled.checked &&
                     highlightFill &&
