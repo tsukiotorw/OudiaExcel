@@ -122,7 +122,7 @@ OuDiaExcelの駅時刻表表示設定を管理する `TimetableDisplayConfig` �
 
 | フィールド名（日本語名称） | 型 | デフォルト | 分類 | プリセット | 参照・依存 | `None`の意味 | 備考 |
 |---|---|---|---|---|---|---|---|
-| `hour_fill`（時刻欄の背景色） | `str \| None` | `None` | デザイン | 対象 | | 5章参照 | 時刻表本体の背景色で補う（確定）。Webのみ、CSSの黒背景をやめる変更が必要 |
+| `hour_fill`（時刻欄の背景色） | `str \| None` | `None` | デザイン | 対象 | | 5章参照 | 時刻表本体の背景色で補う（確定）。WebはCSSの黒背景を除去。別配置は方向別・交互色、中央配置は共通背景色（共通背景色設定が有効ならその色、無効なら`TimetableDisplayConfig.timetable_fill`）を使う |
 | `hour_font_color`（時刻欄の文字色） | `str` | `"000000"` | デザイン | 対象 | | ― | |
 | `hour_font_name`（時刻欄のフォント） | `str` | `"源ノ角ゴシック JP Heavy"` | デザイン | 対象 | | ― | |
 | `hour_font_size`（時刻欄の文字サイズ） | `int` | `10` | デザイン | 対象 | | ― | |
@@ -261,7 +261,7 @@ Web版にのみ存在する項目のうち、共通設定に取り込むのは`m
 |---|---|---|---|
 | `title_fill` | 塗りなし（白を指定したものとして扱わない） | 変更なし（塗りなし） | CSSの黒背景をやめる |
 | `header_fill`、`up_header_fill`、`down_header_fill` | 方向別 → 共通 → `D9EAD3` の順で補う | 塗りなし → `D9EAD3`に変更 | 変更なし（CSSの`#d9ead3`） |
-| `hour_fill` | 時刻表本体の背景色（Windowsの現行処理に従う） | Windowsの現行処理に揃える | CSSの黒背景をやめる |
+| `hour_fill` | 時刻表本体の背景色（Windowsの現行処理に従う） | Windowsの現行処理に揃える | CSSの黒背景を除去。別配置は上り/下りの方向別基本色・交互色を使い、中央配置は共通背景色（共通背景色設定が有効ならその色、無効なら`TimetableDisplayConfig.timetable_fill`）を使う。中央配置では方向別色・交互色を使わない |
 | `train_fill` | 単一のフォールバック色にしない。Windowsの`get_entry_fill`の優先順位・条件分岐に従う（交互背景、種別色、分強調、方向別の時刻表背景色が関係）。**ただし`striped_train_fill`の適用先は、モード名の意味に従う（5.6）** | 変更なし（`minute`モードの分行の交互背景は現状が正しい） | 5.6に従う |
 | `minute_font_color` | `minute_color_mode`により決定（確定済み。3.11参照） | 実装済み | 実装済み |
 | `*_font_name`、`*_font_size`、`*_font_color`（行先・列車種別） | 5.2を参照 | 同左 | 同左 |

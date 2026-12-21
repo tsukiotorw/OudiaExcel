@@ -559,8 +559,8 @@ def _display_config_from_settings(
         {
             "font_name": "源ノ角ゴシック JP Heavy",
             "font_size": 10,
-            "font_color": "FFFFFF",
-            "fill": "000000",
+            "font_color": "000000",
+            "fill": None,
         },
     )
     config.hour_font_name = hour["font_name"]
@@ -973,8 +973,8 @@ def _render_page(
         {
             "font_name": "源ノ角ゴシック JP Heavy",
             "font_size": 10,
-            "font_color": "FFFFFF",
-            "fill": "000000",
+            "font_color": "000000",
+            "fill": None,
         },
     )
 
@@ -1593,6 +1593,10 @@ def _render_page(
             "display_settings": display_settings,
             "active_tab": active_tab,
             "hour_column_mode": display_config.hour_column_mode,
+            "hour_common_fill": (
+                display_config.train_fill
+                or display_config.timetable_fill
+            ),
             "title_settings": title_settings,
             "header_border": header_border,
             "hour_border": hour_border,
@@ -1982,8 +1986,8 @@ async def save_settings(
             {
                 "font_name": "源ノ角ゴシック JP Heavy",
                 "font_size": 10,
-                "font_color": "FFFFFF",
-                "fill": "000000",
+                "font_color": "000000",
+                "fill": None,
             },
         ),
     ):

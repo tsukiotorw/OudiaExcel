@@ -1432,6 +1432,7 @@
                                     data-hour="{{ hour.hour }}"
                                     data-hour-row-count="{{ hour.row_count }}"
                                     style="grid-row: {{ grid_row.value }} / span {{ hour.row_count }}; grid-column: {{ center_counts.up + 1 }}; font-family: '{{ hour_display_settings.font_name }}', sans-serif; font-size: {{ hour_display_settings.font_size }}px; color: #{{ hour_display_settings.font_color }}; {% if hour_display_settings.fill %}background-color: #{{ hour_display_settings.fill }};{% endif %}"
+                                    data-common-fill="#{{ hour_common_fill }}"
                                 >{{ hour.hour }}</div>
                                 {% for direction, entries, column_offset in [("up", up_entries, 0), ("down", down_entries, center_counts.up + 1)] %}
                                     {% for row_index in range(hour.row_count) %}
@@ -1532,6 +1533,9 @@
                                             {% if row_index == 0 %}
                                             <th
                                                 class="hour-cell{% if hour_column_mode == 'center' %} narrow-hour-cell{% endif %}"
+                                                data-direction="{{ direction }}"
+                                                data-hour="{{ hour.hour }}"
+                                                data-common-fill="#{{ hour_common_fill }}"
                                                 rowspan="{{ hour.row_count }}"
                                                 style="
                                                     font-family: '{{ hour_display_settings.font_name }}', sans-serif;
@@ -2448,6 +2452,39 @@
             if (hourFillEnabled && hourFill) {
                 hourFill.disabled = !hourFillEnabled.checked;
             }
+
+            function getHourFallbackFill(element) {
+                if (
+                    element.classList.contains("center-hour-cell") ||
+                    element.classList.contains("narrow-hour-cell")
+                ) {
+                    if (
+                        trainFillEnabled &&
+                        trainFillEnabled.checked &&
+                        trainFill &&
+                        trainFill.value
+                    ) {
+                        return trainFill.value;
+                    }
+                    return element.dataset.commonFill || "";
+                }
+
+                const direction = element.dataset.direction === "down"
+                    ? "down"
+                    : "up";
+                const hour = Number(element.dataset.hour);
+                const hourOrder =
+                    hour >= 0 && hour <= 23
+                        ? (hour - 4 + 24) % 24
+                        : hour;
+                const isAlternate = hourOrder % 2 === 0;
+                const selectedFill = direction === "down"
+                    ? (isAlternate ? downAltFill : downFill)
+                    : (isAlternate ? upAltFill : upFill);
+
+                return selectedFill ? selectedFill.value : "";
+            }
+
             hourCells.forEach((element) => {
                 if (hourFontName) {
                     element.style.fontFamily =
@@ -2464,7 +2501,9 @@
                 }
                 if (hourFillEnabled && hourFill) {
                     element.style.backgroundColor =
-                        hourFillEnabled.checked ? hourFill.value : "";
+                        hourFillEnabled.checked
+                            ? hourFill.value
+                            : getHourFallbackFill(element);
                 }
             });
         }
@@ -2493,6 +2532,12 @@
             hourFontColor,
             hourFillEnabled,
             hourFill,
+            trainFillEnabled,
+            trainFill,
+            upFill,
+            upAltFill,
+            downFill,
+            downAltFill,
         ].forEach((element) => {
             if (element) {
                 element.addEventListener("input", updateHourDisplayPreview);

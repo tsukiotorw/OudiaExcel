@@ -167,7 +167,6 @@ th {
 
 .timetable-title {
     padding: 10px 12px;
-    background: #000000;
     color: #ffffff;
     text-align: center;
     font-size: 1.2rem;
@@ -223,7 +222,6 @@ th {
 }
 
 .station-timetable .hour-cell {
-    background: #000000;
     color: #ffffff;
     font-size: 1rem;
     font-weight: bold;
@@ -276,7 +274,6 @@ th {
     justify-content: center;
     box-sizing: border-box;
     padding: 2px 4px;
-    background: #000000;
     color: #ffffff;
     font-weight: bold;
     text-align: center;

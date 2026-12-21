@@ -84,15 +84,23 @@ def _render_layout_page(
     train_settings: dict | None = None,
     train_type_column_visible: dict | None = None,
     hour_column_mode: str = "separate",
+    display_settings_overrides: dict | None = None,
 ) -> str:
     railway_id = "layout-html-test"
     file_key = "layout-html-file"
-    settings = {
-        "display_settings": {
-            "train": train_settings or {},
+    display_settings = dict(display_settings_overrides or {})
+    display_settings.update(
+        {
+            "train": {
+                **display_settings.get("train", {}),
+                **(train_settings or {}),
+            },
             "train_type_column_visible": train_type_column_visible or {},
             "hour_column_mode": hour_column_mode,
         }
+    )
+    settings = {
+        "display_settings": display_settings,
     }
     monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
     monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
@@ -271,6 +279,165 @@ def test_display_config_includes_web_display_options() -> None:
     assert config.legend_border.bottom.style == "double"
     assert config.train_type_colors[2] == "A1B2C3"
     assert config.train_type_visible[2] is False
+
+
+def test_display_config_defaults_title_and_hour_fill_to_none() -> None:
+    config = routes._display_config_from_settings({})
+
+    assert config.title_fill is None
+    assert config.hour_fill is None
+    assert config.hour_font_color == "000000"
+
+
+@pytest.mark.parametrize(
+    ("fill", "expected_fill"),
+    [(None, None), ("a1b2c3", "A1B2C3")],
+)
+def test_display_config_preserves_hour_fill(
+    fill: str | None,
+    expected_fill: str | None,
+) -> None:
+    config = routes._display_config_from_settings(
+        {"display_settings": {"hour": {"fill": fill}}}
+    )
+
+    assert config.hour_fill == expected_fill
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_patterns"),
+    [
+        (
+            "separate",
+            [
+                r'class="hour-cell[^"]*"\s+'
+                r'data-direction="up"\s+data-hour="4"',
+                r'class="hour-cell[^"]*"\s+'
+                r'data-direction="down"\s+data-hour="4"',
+            ],
+        ),
+        (
+            "center",
+            [
+                r'class="hour-cell center-hour-cell"\s+'
+                r'data-hour="4"\s+data-hour-row-count="\d+"',
+            ],
+        ),
+    ],
+)
+def test_hour_cells_render_fallback_background_data(
+    monkeypatch,
+    parsed_railway,
+    mode: str,
+    expected_patterns: list[str],
+) -> None:
+    html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        _layout_timetable(
+            up_entries=[_layout_entry()],
+            down_entries=[_layout_entry(index=1)],
+        ),
+        hour_column_mode=mode,
+        display_settings_overrides={
+            "hour": {"fill": None},
+            "timetable": {
+                "up_fill": "112233",
+                "up_alt_fill": "223344",
+                "down_fill": "334455",
+                "down_alt_fill": "445566",
+            },
+        },
+    )
+
+    for pattern in expected_patterns:
+        assert re.search(pattern, html)
+    if mode == "center":
+        assert 'data-common-fill="#FAFAFA"' in html
+
+
+@pytest.mark.parametrize("mode", ["separate", "center"])
+def test_hour_fill_renders_explicit_color_in_each_layout(
+    monkeypatch,
+    parsed_railway,
+    mode: str,
+) -> None:
+    html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        _layout_timetable(up_entries=[_layout_entry()]),
+        hour_column_mode=mode,
+        display_settings_overrides={
+            "hour": {"fill": "A1B2C3"},
+        },
+    )
+
+    assert "background-color: #A1B2C3" in html
+
+
+def test_center_hour_fallback_uses_enabled_common_fill(
+    monkeypatch,
+    parsed_railway,
+) -> None:
+    html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        _layout_timetable(up_entries=[_layout_entry()]),
+        train_settings={
+            "train_fill_enabled": True,
+            "train_fill": "A1B2C3",
+        },
+        hour_column_mode="center",
+        display_settings_overrides={"hour": {"fill": None}},
+    )
+
+    assert 'data-common-fill="#A1B2C3"' in html
+
+
+@pytest.mark.parametrize(
+    ("fill", "has_background"),
+    [("A1B2C3", True), (None, False)],
+)
+def test_title_fill_is_only_rendered_when_configured(
+    monkeypatch,
+    parsed_railway,
+    fill: str | None,
+    has_background: bool,
+) -> None:
+    html = _render_layout_page(
+        monkeypatch,
+        parsed_railway,
+        _layout_timetable(up_entries=[_layout_entry()]),
+        display_settings_overrides={"title": {"fill": fill}},
+    )
+    title_match = re.search(
+        r'<div\s+id="timetable-title"[^>]*style="([^"]*)"',
+        html,
+    )
+
+    assert title_match is not None
+    assert ("background-color:" in title_match.group(1)) is has_background
+
+
+def test_css_does_not_force_background_on_title_or_hour_cells() -> None:
+    css_path = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "web"
+        / "static"
+        / "css"
+        / "style.css"
+    )
+    css = css_path.read_text(encoding="utf-8")
+
+    for selector in (
+        r"\.timetable-title",
+        r"\.station-timetable \.hour-cell",
+        r"\.center-timetable-grid > \.center-hour-cell",
+    ):
+        rule = re.search(rf"{selector}\s*\{{([^}}]*)\}}", css)
+        assert rule is not None
+        assert "background" not in rule.group(1)
 
 
 def test_display_config_uses_default_header_fill_and_legacy_settings() -> None:
