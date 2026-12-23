@@ -1,20 +1,48 @@
 import re
+from copy import deepcopy
 from dataclasses import fields
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
+from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.requests import Request
 from openpyxl import load_workbook
 import pytest
 
 from src.application.station_timetable import generate_station_timetable
+from src.models.railway import Railway
 from src.models.station import Station
 from src.models.timetable import StationTimetable, TimetableEntry, TimetableHour
 from src.models.train_type import TrainType
 from src.timetable.display_config import TimetableDisplayConfig
 from src.web import routes
 from src.web.main import app
+from src.web.railway_store import (
+    MAX_UPLOAD_BYTES,
+    RAILWAY_TTL,
+    RailwayStore,
+)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_railway_store(monkeypatch) -> None:
+    monkeypatch.setattr(routes, "railway_store", RailwayStore())
+
+
+def _register_railway(
+    railway: Railway,
+    file_key: str,
+    *,
+    session_id: str = "test-session",
+) -> str:
+    return routes.railway_store.register(railway, file_key, session_id)
+
+
+def _test_client(session_id: str = "test-session") -> TestClient:
+    return TestClient(app, cookies={"session_id": session_id})
 
 
 def _layout_entry(
@@ -88,7 +116,6 @@ def _render_layout_page(
     display_settings_overrides: dict | None = None,
     legacy_legend_settings: dict | None = None,
 ) -> str:
-    railway_id = "layout-html-test"
     file_key = "layout-html-file"
     display_settings = dict(display_settings_overrides or {})
     display_settings.update(
@@ -105,8 +132,11 @@ def _render_layout_page(
         "display_settings": display_settings,
         "legend_settings": legacy_legend_settings or {},
     }
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(
+        parsed_railway,
+        file_key,
+        session_id="layout-html-session",
+    )
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -186,11 +216,13 @@ def _post_settings(
     *,
     active_tab: str | None = None,
 ) -> str:
-    railway_id = "settings-tabs-test"
     file_key = "settings-tabs-file"
     saved_settings = {}
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(
+        parsed_railway,
+        file_key,
+        session_id="settings-tabs-session",
+    )
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -209,9 +241,153 @@ def _post_settings(
     if active_tab is not None:
         form_data["active_tab"] = active_tab
 
-    response = TestClient(app).post("/settings", data=form_data)
+    response = _test_client("settings-tabs-session").post(
+        "/settings",
+        data=form_data,
+    )
     assert response.status_code == 200
     return response.text
+
+
+def test_station_settings_copy_reuses_station_copies_across_stop_times(
+    parsed_railway,
+) -> None:
+    original_station_values = [
+        (station.short_name, station.is_no_mark)
+        for station in parsed_railway.stations
+    ]
+    aliases = {
+        station.name: f"Alias{station.index}"
+        for station in parsed_railway.stations
+    }
+    no_mark = {parsed_railway.stations[0].name: True}
+
+    updated_railway = routes._apply_station_settings(
+        parsed_railway,
+        {
+            "station_aliases": aliases,
+            "station_no_mark": no_mark,
+        },
+    )
+
+    assert updated_railway is not parsed_railway
+    assert updated_railway.stations is not parsed_railway.stations
+    assert updated_railway.train_types is parsed_railway.train_types
+    assert updated_railway.diagrams is not parsed_railway.diagrams
+
+    copied_stations = {
+        id(original): copied
+        for original, copied in zip(
+            parsed_railway.stations,
+            updated_railway.stations,
+            strict=True,
+        )
+    }
+    assert all(
+        copied is not original
+        for original, copied in zip(
+            parsed_railway.stations,
+            updated_railway.stations,
+            strict=True,
+        )
+    )
+    assert updated_railway.stations[0].is_no_mark is True
+    assert [
+        (station.short_name, station.is_no_mark)
+        for station in parsed_railway.stations
+    ] == original_station_values
+
+    for original_diagram, copied_diagram in zip(
+        parsed_railway.diagrams,
+        updated_railway.diagrams,
+        strict=True,
+    ):
+        assert copied_diagram is not original_diagram
+        for original_train, copied_train in zip(
+            original_diagram.trains,
+            copied_diagram.trains,
+            strict=True,
+        ):
+            assert copied_train is not original_train
+            for original_stop, copied_stop in zip(
+                original_train.stop_times,
+                copied_train.stop_times,
+                strict=True,
+            ):
+                assert copied_stop is not original_stop
+                assert copied_stop.station is copied_stations[
+                    id(original_stop.station)
+                ]
+                assert copied_stop.station.short_name == aliases[
+                    original_stop.station.name
+                ]
+                assert copied_stop.station is not original_stop.station
+
+
+def test_preview_uses_station_settings_without_mutating_stored_railway(
+    parsed_railway,
+    monkeypatch,
+) -> None:
+    session_id = "preview-session"
+    railway_id = _register_railway(
+        parsed_railway,
+        "preview-file",
+        session_id=session_id,
+    )
+    aliases = {
+        station.name: f"Alias{station.index}"
+        for station in parsed_railway.stations
+    }
+    monkeypatch.setattr(
+        routes,
+        "load_station_settings",
+        lambda *_args: {"station_aliases": aliases},
+    )
+    generated = []
+    generate = routes.generate_station_timetable
+
+    def capture_generation(railway, station):
+        timetable = generate(railway, station)
+        generated.append((railway, station, timetable))
+        return timetable
+
+    monkeypatch.setattr(
+        routes,
+        "generate_station_timetable",
+        capture_generation,
+    )
+
+    response = _test_client(session_id).post(
+        "/station",
+        data={
+            "railway_id": railway_id,
+            "station_index": str(parsed_railway.stations[0].index),
+        },
+    )
+
+    assert response.status_code == 200
+    assert generated
+    generated_railway, generated_station, timetable = generated[0]
+    assert generated_railway is not parsed_railway
+    assert generated_station is generated_railway.stations[0]
+    destinations = [
+        entry.destination
+        for hour in timetable.down + timetable.up
+        for entry in hour.entries
+    ]
+    assert destinations
+    assert all(
+        destination.short_name == aliases[destination.name]
+        for destination in destinations
+    )
+    assert all(
+        station.short_name == "" and not station.is_no_mark
+        for station in parsed_railway.stations
+    )
+    assert routes.railway_store.get(railway_id, session_id) == (
+        parsed_railway,
+        "preview-file",
+    )
 
 
 def test_display_config_includes_web_display_options() -> None:
@@ -1036,11 +1212,13 @@ def test_render_page_preserves_existing_context_and_adds_timetable_layout(
     parsed_railway,
     monkeypatch,
 ) -> None:
-    railway_id = "layout-context-test"
     file_key = "layout-context-file"
     captured_context = {}
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(
+        parsed_railway,
+        file_key,
+        session_id="layout-context-session",
+    )
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -1436,7 +1614,6 @@ def test_settings_render_direction_header_fills(
     expected_up: str,
     expected_down: str,
 ) -> None:
-    railway_id = "header-fill-test"
     file_key = "header-fill-file"
     saved_settings = {
         "display_settings": {
@@ -1447,8 +1624,7 @@ def test_settings_render_direction_header_fills(
             }
         }
     }
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -1473,7 +1649,7 @@ def test_settings_render_direction_header_fills(
     if down_fill:
         form_data["down_header_fill_enabled"] = "true"
 
-    response = TestClient(app).post("/settings", data=form_data)
+    response = _test_client().post("/settings", data=form_data)
 
     assert response.status_code == 200
     for direction, expected_fill in (
@@ -1493,30 +1669,56 @@ def test_excel_export_downloads_selected_station(
     parsed_railway,
     monkeypatch,
 ) -> None:
-    railway_id = "export-test"
     file_key = "export-test-file"
     saved_settings = {
         "display_settings": {
             "header": {
                 "up_header_text": "北行",
                 "down_header_text": "南行",
-            }
+            },
+            "train": {"show_destination": True},
         }
     }
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    saved_settings["station_aliases"] = {
+        station.name: f"ExcelAlias{station.index}"
+        for station in parsed_railway.stations
+    }
+    original_station_values = [
+        (station.short_name, station.is_no_mark)
+        for station in parsed_railway.stations
+    ]
+    original_diagrams = parsed_railway.diagrams
+    original_stop_station_refs = [
+        (stop_time, stop_time.station)
+        for diagram in parsed_railway.diagrams
+        for train in diagram.trains
+        for stop_time in train.stop_times
+    ]
+    railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
         "load_station_settings",
-        lambda *_args: saved_settings,
+        lambda *_args: deepcopy(saved_settings),
     )
     monkeypatch.setattr(
         routes,
         "save_station_settings",
         lambda **_kwargs: None,
     )
+    exported_timetables = []
+    export_timetable = routes.export_station_timetable
 
-    response = TestClient(app).post(
+    def capture_export(timetable, output_path, display_config) -> None:
+        exported_timetables.append((timetable, display_config))
+        export_timetable(timetable, output_path, display_config)
+
+    monkeypatch.setattr(
+        routes,
+        "export_station_timetable",
+        capture_export,
+    )
+
+    response = _test_client().post(
         "/export/excel",
         data={
             "railway_id": railway_id,
@@ -1540,6 +1742,29 @@ def test_excel_export_downloads_selected_station(
         f"{parsed_railway.stations[0].name}駅 時刻表"
         in [cell.value for row in workbook.active for cell in row]
     )
+    exported_entries = [
+        entry
+        for hour in exported_timetables[0][0].down
+        for entry in hour.entries
+    ]
+    assert exported_entries
+    assert all(
+        entry.destination.short_name
+        == f"ExcelAlias{entry.destination.index}"
+        for entry in exported_entries
+    )
+    assert exported_timetables[0][1].show_destination is True
+    with ZipFile(BytesIO(response.content)) as archive:
+        assert b"ExcelAlias" in archive.read("xl/worksheets/sheet1.xml")
+    assert [
+        (station.short_name, station.is_no_mark)
+        for station in parsed_railway.stations
+    ] == original_station_values
+    assert parsed_railway.diagrams is original_diagrams
+    assert all(
+        stop_time.station is original_station
+        for stop_time, original_station in original_stop_station_refs
+    )
 
 
 def test_upload_selects_first_station_and_renders_web_controls() -> None:
@@ -1549,7 +1774,7 @@ def test_upload_selects_first_station_and_renders_web_controls() -> None:
         / "解析用.oud2"
     )
     with sample_path.open("rb") as sample_file:
-        response = TestClient(app).post(
+        response = _test_client().post(
             "/",
             files={
                 "file": (
@@ -1577,6 +1802,113 @@ def test_upload_selects_first_station_and_renders_web_controls() -> None:
     assert 'name="show_destination_legend"' in response.text
 
 
+def test_missing_expired_and_foreign_ids_share_the_same_error(
+    monkeypatch,
+) -> None:
+    current_time = [0.0]
+    store = RailwayStore(clock=lambda: current_time[0])
+    expired_id = store.register(Railway("Expired"), "expired", "owner")
+    current_time[0] += RAILWAY_TTL
+    foreign_id = store.register(Railway("Foreign"), "foreign", "owner")
+    monkeypatch.setattr(routes, "railway_store", store)
+
+    railway_ids = ("missing-id", expired_id, foreign_id)
+    paths = ("/station", "/settings", "/export/excel")
+    observed_errors = []
+    expected_error = (
+        "ファイルの有効期限が切れました。もう一度アップロードしてください"
+    )
+
+    for path in paths:
+        for railway_id in railway_ids:
+            response = _test_client("requester").post(
+                path,
+                data={
+                    "railway_id": railway_id,
+                    "station_index": "0",
+                },
+            )
+            assert response.status_code == 200
+            match = re.search(
+                r'<section class="message error">\s*<h2>エラー</h2>\s*'
+                r"<p>(.*?)</p>",
+                response.text,
+                re.DOTALL,
+            )
+            assert match is not None
+            observed_errors.append(match.group(1))
+
+    assert observed_errors == [expected_error] * len(paths) * len(railway_ids)
+
+
+def test_upload_accepts_file_at_size_limit(monkeypatch) -> None:
+    def load_railway(path: Path) -> Railway:
+        assert path.stat().st_size == MAX_UPLOAD_BYTES
+        return Railway("Upload", stations=[Station(0, "A")])
+
+    monkeypatch.setattr(routes, "load_oud2", load_railway)
+    monkeypatch.setattr(routes, "load_station_settings", lambda *_args: {})
+
+    response = _test_client().post(
+        "/",
+        files={
+            "file": (
+                "limit.oud2",
+                BytesIO(b"x" * MAX_UPLOAD_BYTES),
+                "application/octet-stream",
+            )
+        },
+    )
+
+    assert response.status_code == 200
+    assert "A駅" in response.text
+    assert len(routes.railway_store._entries) == 1
+
+
+def test_upload_rejects_oversized_file_before_parse_and_cleans_up(
+    monkeypatch,
+) -> None:
+    temporary_paths = []
+    closed_files = []
+    create_temp_file = routes.NamedTemporaryFile
+    close_upload = StarletteUploadFile.close
+
+    def capture_temp_file(*args, **kwargs):
+        temp_file = create_temp_file(*args, **kwargs)
+        temporary_paths.append(Path(temp_file.name))
+        return temp_file
+
+    async def capture_close(upload_file):
+        closed_files.append(upload_file)
+        await close_upload(upload_file)
+
+    monkeypatch.setattr(routes, "NamedTemporaryFile", capture_temp_file)
+    monkeypatch.setattr(StarletteUploadFile, "close", capture_close)
+    monkeypatch.setattr(
+        routes,
+        "load_oud2",
+        lambda *_args: pytest.fail("oversized upload must not be parsed"),
+    )
+
+    response = _test_client().post(
+        "/",
+        files={
+            "file": (
+                "too-large.oud2",
+                BytesIO(b"x" * (MAX_UPLOAD_BYTES + 1)),
+                "application/octet-stream",
+            )
+        },
+    )
+
+    assert response.status_code == 200
+    assert "アップロードできるファイルサイズは10MiBまでです。" in response.text
+    assert not routes.railway_store._entries
+    assert temporary_paths
+    assert all(not path.exists() for path in temporary_paths)
+    assert closed_files
+
+
 def test_web_preview_places_up_left_and_down_right_with_matching_data(
     parsed_railway,
 ) -> None:
@@ -1591,7 +1923,7 @@ def test_web_preview_places_up_left_and_down_right_with_matching_data(
     )
 
     with sample_path.open("rb") as sample_file:
-        response = TestClient(app).post(
+        response = _test_client().post(
             "/",
             files={
                 "file": (
@@ -1646,11 +1978,9 @@ def test_hour_column_mode_is_saved_and_restored(
     parsed_railway,
     monkeypatch,
 ) -> None:
-    railway_id = "hour-column-mode-test"
     file_key = "hour-column-mode-file"
     saved_settings = {}
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -1661,7 +1991,7 @@ def test_hour_column_mode_is_saved_and_restored(
         saved_settings.update(kwargs)
 
     monkeypatch.setattr(routes, "save_station_settings", save_settings)
-    response = TestClient(app).post(
+    response = _test_client().post(
         "/settings",
         data={
             "railway_id": railway_id,
@@ -1789,7 +2119,6 @@ def test_excel_export_receives_saved_center_hour_column_mode(
     parsed_railway,
     monkeypatch,
 ) -> None:
-    railway_id = "center-export-test"
     file_key = "center-export-file"
     saved_settings = {
         "display_settings": {
@@ -1815,8 +2144,7 @@ def test_excel_export_receives_saved_center_hour_column_mode(
         }
     }
     exported_configs = []
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -1832,7 +2160,7 @@ def test_excel_export_receives_saved_center_hour_column_mode(
 
     monkeypatch.setattr(routes, "save_station_settings", save_settings)
     monkeypatch.setattr(routes, "export_station_timetable", export_timetable)
-    response = TestClient(app).post(
+    response = _test_client().post(
         "/export/excel",
         data={
             "railway_id": railway_id,
@@ -1918,11 +2246,9 @@ def test_settings_save_and_render_train_font_names(
     existing_fonts: dict[str, str],
     expected_fonts: dict[str, str],
 ) -> None:
-    railway_id = "train-font-test"
     file_key = "train-font-file"
     saved_settings = {"display_settings": {"train": existing_fonts.copy()}}
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -1939,7 +2265,7 @@ def test_settings_save_and_render_train_font_names(
         **form_fonts,
     }
 
-    response = TestClient(app).post("/settings", data=form_data)
+    response = _test_client().post("/settings", data=form_data)
 
     assert response.status_code == 200
     train_settings = saved_settings["display_settings"]["train"]
@@ -1955,11 +2281,9 @@ def test_settings_save_and_render_individual_entry_fonts(
     parsed_railway,
     monkeypatch,
 ) -> None:
-    railway_id = "individual-font-test"
     file_key = "individual-font-file"
     saved_settings = {"display_settings": {"train": {}}}
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -1970,7 +2294,7 @@ def test_settings_save_and_render_individual_entry_fonts(
         saved_settings.update(kwargs)
 
     monkeypatch.setattr(routes, "save_station_settings", save_settings)
-    response = TestClient(app).post(
+    response = _test_client().post(
         "/settings",
         data={
             "railway_id": railway_id,
@@ -2022,7 +2346,6 @@ def test_settings_individual_fonts_preserve_missing_and_clear_empty(
     parsed_railway,
     monkeypatch,
 ) -> None:
-    railway_id = "individual-font-clear-test"
     file_key = "individual-font-clear-file"
     saved_settings = {
         "display_settings": {
@@ -2037,8 +2360,7 @@ def test_settings_individual_fonts_preserve_missing_and_clear_empty(
             }
         }
     }
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -2049,7 +2371,7 @@ def test_settings_individual_fonts_preserve_missing_and_clear_empty(
         saved_settings.update(kwargs)
 
     monkeypatch.setattr(routes, "save_station_settings", save_settings)
-    response = TestClient(app).post(
+    response = _test_client().post(
         "/settings",
         data={
             "railway_id": railway_id,
@@ -2112,13 +2434,11 @@ def test_settings_save_train_fill_preserves_saved_color_or_none(
     submitted_fill: str | None,
     expected_fill: str | None,
 ) -> None:
-    railway_id = "train-fill-save-test"
     file_key = "train-fill-save-file"
     saved_settings = {
         "display_settings": {"train": dict(saved_train_settings)},
     }
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -2137,7 +2457,7 @@ def test_settings_save_train_fill_preserves_saved_color_or_none(
     if submitted_fill is not None:
         form_data["train_fill"] = submitted_fill
 
-    response = TestClient(app).post("/settings", data=form_data)
+    response = _test_client().post("/settings", data=form_data)
 
     assert response.status_code == 200
     train_settings = saved_settings["display_settings"]["train"]
@@ -2149,7 +2469,7 @@ def test_settings_save_new_display_controls(
     parsed_railway,
     monkeypatch,
 ) -> None:
-    railway_id = "settings-test"
+
     file_key = "settings-test-file"
     saved_settings = {
         "legend_settings": {
@@ -2157,8 +2477,7 @@ def test_settings_save_new_display_controls(
         }
     }
     train_type_index = parsed_railway.train_types[0].index
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -2169,7 +2488,7 @@ def test_settings_save_new_display_controls(
         saved_settings.update(kwargs)
 
     monkeypatch.setattr(routes, "save_station_settings", save_settings)
-    response = TestClient(app).post(
+    response = _test_client().post(
         "/settings",
         data={
             "railway_id": railway_id,
@@ -2260,7 +2579,6 @@ def test_settings_save_and_restore_train_layout_settings(
     parsed_railway,
     monkeypatch,
 ) -> None:
-    railway_id = "train-layout-test"
     file_key = "train-layout-file"
     saved_settings = {
         "display_settings": {
@@ -2277,8 +2595,7 @@ def test_settings_save_and_restore_train_layout_settings(
             }
         }
     }
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -2289,7 +2606,7 @@ def test_settings_save_and_restore_train_layout_settings(
         saved_settings.update(kwargs)
 
     monkeypatch.setattr(routes, "save_station_settings", save_settings)
-    response = TestClient(app).post(
+    response = _test_client().post(
         "/settings",
         data={
             "railway_id": railway_id,
@@ -2365,7 +2682,6 @@ def test_settings_missing_train_layout_fields_preserve_saved_values(
     parsed_railway,
     monkeypatch,
 ) -> None:
-    railway_id = "train-layout-missing-test"
     file_key = "train-layout-missing-file"
     saved_settings = {
         "display_settings": {
@@ -2379,8 +2695,7 @@ def test_settings_missing_train_layout_fields_preserve_saved_values(
             }
         }
     }
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -2391,7 +2706,7 @@ def test_settings_missing_train_layout_fields_preserve_saved_values(
         saved_settings.update(kwargs)
 
     monkeypatch.setattr(routes, "save_station_settings", save_settings)
-    response = TestClient(app).post(
+    response = _test_client().post(
         "/settings",
         data={
             "railway_id": railway_id,
@@ -2440,11 +2755,9 @@ def test_settings_invalid_train_layout_submission_uses_saved_value(
     saved_value: str | float,
     expected: str | float,
 ) -> None:
-    railway_id = f"train-layout-invalid-{key}"
     file_key = f"train-layout-invalid-file-{key}"
     saved_settings = {"display_settings": {"train": {key: saved_value}}}
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -2455,7 +2768,7 @@ def test_settings_invalid_train_layout_submission_uses_saved_value(
         saved_settings.update(kwargs)
 
     monkeypatch.setattr(routes, "save_station_settings", save_settings)
-    response = TestClient(app).post(
+    response = _test_client().post(
         "/settings",
         data={
             "railway_id": railway_id,
@@ -2472,11 +2785,9 @@ def test_train_column_width_is_saved_and_rendered_in_settings_form(
     parsed_railway,
     monkeypatch,
 ) -> None:
-    railway_id = "train-column-width"
     file_key = "train-column-width-file"
     saved_settings = {"display_settings": {"train": {}}}
-    monkeypatch.setitem(routes._loaded_railways, railway_id, parsed_railway)
-    monkeypatch.setitem(routes._railway_file_keys, railway_id, file_key)
+    railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
         "load_station_settings",
@@ -2487,7 +2798,7 @@ def test_train_column_width_is_saved_and_rendered_in_settings_form(
         saved_settings.update(kwargs)
 
     monkeypatch.setattr(routes, "save_station_settings", save_settings)
-    response = TestClient(app).post(
+    response = _test_client().post(
         "/settings",
         data={
             "railway_id": railway_id,

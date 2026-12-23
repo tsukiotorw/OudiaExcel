@@ -2,11 +2,10 @@
 import hashlib
 import re
 import secrets
+from dataclasses import replace
 from decimal import Decimal, InvalidOperation
-
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -17,6 +16,7 @@ from src.application.excel_export import export_station_timetable
 from src.application.oud2_loader import load_oud2
 from src.application.station_timetable import generate_station_timetable
 from src.models.railway import Railway
+from src.models.station import Station
 from src.models.timetable import StationTimetable, TimetableEntry
 from src.timetable.display_config import (
     BorderConfig,
@@ -28,6 +28,7 @@ from src.timetable.display_layout import (
     get_entry_layout,
     merge_timetable_hours,
 )
+from src.web.railway_store import MAX_UPLOAD_BYTES, RailwayStore
 from src.web.settings import (
     load_station_settings,
     save_station_settings,
@@ -38,9 +39,16 @@ WEB_DIR = Path(__file__).resolve().parent
 router = APIRouter()
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 
-# ローカルWeb版の路線データとファイル識別キーを一時的に保持する。
-_loaded_railways: dict[str, Railway] = {}
-_railway_file_keys: dict[str, str] = {}
+railway_store = RailwayStore()
+_EXPIRED_RAILWAY_ERROR = (
+    "ファイルの有効期限が切れました。もう一度アップロードしてください"
+)
+_UPLOAD_TOO_LARGE_ERROR = "アップロードできるファイルサイズは10MiBまでです。"
+
+
+class _UploadTooLargeError(Exception):
+    pass
+
 
 _BORDER_SIDES = ("top", "bottom", "left", "right")
 _BORDER_STYLES = {
@@ -260,8 +268,8 @@ def _set_session_cookie(
 def _apply_station_settings(
     railway: Railway,
     settings: dict,
-) -> None:
-    """保存済みの駅略称・無印設定を路線データに反映する。"""
+) -> Railway:
+    """保存済みの駅設定を、元データを変更せず新しい路線データへ反映する。"""
     aliases = settings.get("station_aliases", {})
     no_mark = settings.get("station_no_mark", {})
 
@@ -271,9 +279,40 @@ def _apply_station_settings(
     if not isinstance(no_mark, dict):
         no_mark = {}
 
-    for station in railway.stations:
-        station.short_name = aliases.get(station.name, "")
-        station.is_no_mark = no_mark.get(station.name, False)
+    copied_stations: dict[int, Station] = {}
+
+    def copy_station(station: Station) -> Station:
+        key = id(station)
+        if key not in copied_stations:
+            copied_stations[key] = replace(
+                station,
+                short_name=aliases.get(station.name, ""),
+                is_no_mark=no_mark.get(station.name, False),
+            )
+        return copied_stations[key]
+
+    stations = [copy_station(station) for station in railway.stations]
+    diagrams = [
+        replace(
+            diagram,
+            trains=[
+                replace(
+                    train,
+                    stop_times=[
+                        replace(
+                            stop_time,
+                            station=copy_station(stop_time.station),
+                        )
+                        for stop_time in train.stop_times
+                    ],
+                )
+                for train in diagram.trains
+            ],
+        )
+        for diagram in railway.diagrams
+    ]
+
+    return replace(railway, stations=stations, diagrams=diagrams)
 
 
 def _validated_color(value: object, default: str) -> str:
@@ -928,16 +967,21 @@ def _render_page(
     active_tab: str = "stations",
 ):
     active_tab = _normalize_active_tab(active_tab)
-    railway = _loaded_railways.get(railway_id) if railway_id else None
+    railway = None
+    file_key = None
+    if railway_id is not None:
+        stored_railway = railway_store.get(railway_id, session_id)
+        if stored_railway is None:
+            error = _EXPIRED_RAILWAY_ERROR
+        else:
+            railway, file_key = stored_railway
+
     timetable = None
     settings = {}
 
-    if railway is not None:
-        file_key = _railway_file_keys.get(railway_id)
-
-        if file_key is not None:
-            settings = load_station_settings(session_id, file_key)
-            _apply_station_settings(railway, settings)
+    if railway is not None and file_key is not None:
+        settings = load_station_settings(session_id, file_key)
+        railway = _apply_station_settings(railway, settings)
 
     legend_settings = settings.get("legend_settings", {})
 
@@ -1625,20 +1669,31 @@ async def upload_oud2(
         if not file.filename or not file.filename.lower().endswith(".oud2"):
             raise ValueError("拡張子が .oud2 のファイルを選択してください。")
 
+        file_digest = hashlib.sha256()
+        total_bytes = 0
         with NamedTemporaryFile(suffix=".oud2", delete=False) as temp_file:
             temp_path = Path(temp_file.name)
 
-            while chunk := await file.read(1024 * 1024):
-                temp_file.write(chunk)
+            while True:
+                read_size = min(
+                    1024 * 1024,
+                    MAX_UPLOAD_BYTES - total_bytes + 1,
+                )
+                chunk = await file.read(read_size)
+                if not chunk:
+                    break
 
-        # ファイル内容から識別キーを作成する。
-        file_key = hashlib.sha256(temp_path.read_bytes()).hexdigest()
+                total_bytes += len(chunk)
+                if total_bytes > MAX_UPLOAD_BYTES:
+                    raise _UploadTooLargeError
+
+                temp_file.write(chunk)
+                file_digest.update(chunk)
+
+        file_key = file_digest.hexdigest()
 
         railway = load_oud2(temp_path)
-        railway_id = uuid4().hex
-
-        _loaded_railways[railway_id] = railway
-        _railway_file_keys[railway_id] = file_key
+        railway_id = railway_store.register(railway, file_key, session_id)
 
         selected_station_index = (
             railway.stations[0].index
@@ -1652,6 +1707,12 @@ async def upload_oud2(
             station_index=selected_station_index,
         )
 
+    except _UploadTooLargeError:
+        response = _render_page(
+            request,
+            session_id=session_id,
+            error=_UPLOAD_TOO_LARGE_ERROR,
+        )
     except Exception as exc:
         response = _render_page(
             request,
@@ -1660,10 +1721,11 @@ async def upload_oud2(
         )
 
     finally:
-        await file.close()
-
-        if temp_path is not None:
-            temp_path.unlink(missing_ok=True)
+        try:
+            await file.close()
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
 
     return _set_session_cookie(response, session_id, is_new_session)
 
@@ -1675,20 +1737,12 @@ async def select_station(
     station_index: int = Form(...),
 ):
     session_id, is_new_session = _get_session_id(request)
-
-    if railway_id not in _loaded_railways:
-        response = _render_page(
-            request,
-            session_id=session_id,
-            error="路線データが見つかりません。ファイルを再読み込みしてください。",
-        )
-    else:
-        response = _render_page(
-            request,
-            session_id=session_id,
-            railway_id=railway_id,
-            station_index=station_index,
-        )
+    response = _render_page(
+        request,
+        session_id=session_id,
+        railway_id=railway_id,
+        station_index=station_index,
+    )
 
     return _set_session_cookie(response, session_id, is_new_session)
 
@@ -1701,26 +1755,16 @@ async def save_settings(
 ):
     session_id, is_new_session = _get_session_id(request)
 
-    railway = _loaded_railways.get(railway_id)
-
-    if railway is None:
+    stored_railway = railway_store.get(railway_id, session_id)
+    if stored_railway is None:
         response = _render_page(
             request,
             session_id=session_id,
-            error="路線データが見つかりません。ファイルを再読み込みしてください。",
+            railway_id=railway_id,
         )
         return _set_session_cookie(response, session_id, is_new_session)
 
-    file_key = _railway_file_keys.get(railway_id)
-
-    if file_key is None:
-        response = _render_page(
-            request,
-            session_id=session_id,
-            error="ファイル識別情報が見つかりません。再読み込みしてください。",
-        )
-        return _set_session_cookie(response, session_id, is_new_session)
-
+    railway, file_key = stored_railway
     form_data = await request.form()
     active_tab = _normalize_active_tab(form_data.get("active_tab"))
 
@@ -2529,10 +2573,6 @@ async def save_settings(
         display_settings=display_settings,
     )
 
-    # 保存した設定を路線データに反映する。
-    settings = load_station_settings(session_id, file_key)
-    _apply_station_settings(railway, settings)
-
     selected_index = None
     if station_index.strip():
         try:
@@ -2559,17 +2599,17 @@ async def export_excel(
     station_index: int = Form(...),
 ):
     session_id, is_new_session = _get_session_id(request)
-    railway = _loaded_railways.get(railway_id)
-    file_key = _railway_file_keys.get(railway_id)
+    stored_railway = railway_store.get(railway_id, session_id)
 
-    if railway is None or file_key is None:
+    if stored_railway is None:
         response = _render_page(
             request,
             session_id=session_id,
-            error="路線データが見つかりません。ファイルを再読み込みしてください。",
+            railway_id=railway_id,
         )
         return _set_session_cookie(response, session_id, is_new_session)
 
+    railway, file_key = stored_railway
     station = next(
         (item for item in railway.stations if item.index == station_index),
         None,
@@ -2585,7 +2625,10 @@ async def export_excel(
 
     await save_settings(request, railway_id, str(station_index))
     settings = load_station_settings(session_id, file_key)
-    _apply_station_settings(railway, settings)
+    railway = _apply_station_settings(railway, settings)
+    station = next(
+        item for item in railway.stations if item.index == station_index
+    )
     timetable = generate_station_timetable(railway, station)
     display_config = _display_config_from_settings(settings)
 
