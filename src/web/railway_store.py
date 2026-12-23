@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import timedelta
+from copy import deepcopy
+from dataclasses import dataclass, field
 from threading import RLock
 from time import monotonic
 from typing import Callable
 
-from threading import RLock
-from typing import Callable
 from uuid import uuid4
 
 from src.models.railway import Railway
@@ -24,6 +22,7 @@ class _RailwayEntry:
     file_key: str
     session_id: str
     last_used: float
+    settings: dict = field(default_factory=dict)
 
 
 # このインメモリストアは単一ワーカーでの運用を前提とする。
@@ -47,6 +46,14 @@ class RailwayStore:
         with self._lock:
             now = self._clock()
             self._cleanup(now)
+
+            for railway_id, entry in self._entries.items():
+                if (
+                    entry.session_id == session_id
+                    and entry.file_key == file_key
+                ):
+                    entry.last_used = now
+                    return railway_id
 
             session_entries = [
                 (railway_id, entry)
@@ -87,6 +94,62 @@ class RailwayStore:
 
             entry.last_used = now
             return entry.railway, entry.file_key
+
+    def get_settings(
+        self,
+        railway_id: str,
+        session_id: str,
+    ) -> dict | None:
+        with self._lock:
+            now = self._clock()
+            self._cleanup(now)
+            entry = self._entries.get(railway_id)
+            if entry is None or entry.session_id != session_id:
+                return None
+
+            entry.last_used = now
+            return deepcopy(entry.settings)
+
+    def save_settings(
+        self,
+        railway_id: str,
+        session_id: str,
+        station_aliases: dict[str, str],
+        station_no_mark: dict[str, bool],
+        train_type_colors: dict[int, str] | None = None,
+        train_type_fills: dict[int, str] | None = None,
+        legend_settings: dict[str, bool] | None = None,
+        display_settings: dict | None = None,
+    ) -> bool:
+        with self._lock:
+            now = self._clock()
+            self._cleanup(now)
+            entry = self._entries.get(railway_id)
+            if entry is None or entry.session_id != session_id:
+                return False
+
+            settings = deepcopy(entry.settings)
+            settings["station_aliases"] = station_aliases
+            settings["station_no_mark"] = station_no_mark
+
+            if train_type_colors is not None:
+                settings["train_type_colors"] = {
+                    str(index): color
+                    for index, color in train_type_colors.items()
+                }
+            if train_type_fills is not None:
+                settings["train_type_fills"] = {
+                    str(index): color
+                    for index, color in train_type_fills.items()
+                }
+            if legend_settings is not None:
+                settings["legend_settings"] = legend_settings
+            if display_settings is not None:
+                settings["display_settings"] = display_settings
+
+            entry.settings = deepcopy(settings)
+            entry.last_used = now
+            return True
 
     def cleanup(self) -> None:
         with self._lock:

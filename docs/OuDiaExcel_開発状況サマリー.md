@@ -1,5 +1,5 @@
 # OuDiaExcel 開発状況サマリー
-最終更新：2026年12月21日
+最終更新：2026年12月23日
 
 ## 1. プロジェクト概要
 
@@ -24,7 +24,7 @@ https://github.com/tsukiotorw/OudiaExcel
 
 Web版の主なファイル：
 - `src/web/routes.py`
-- `src/web/settings.py`（サーバー側の設定JSON。廃止予定）
+- `src/web/railway_store.py`（路線データとセッション内設定の一時管理）
 - `src/web/templates/index.html`
 - `src/web/static/css/style.css`
 
@@ -66,6 +66,8 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 - `title_fill`と`hour_fill`のCSS黒背景の廃止、`hour_fill`の背景色の決定（P2.2b）
 - 表示設定のデフォルト値を`TimetableDisplayConfig()`に統一（P2.3）。`None`を実色に置き換えない。`train_fill_enabled`と`train_fill`を分離（無効にしても保存済みの色を保持）。`minute_color_mode`の既定値は`"custom"`。`show_station_legend`関連コードは`src/`から除去（`tests/web/test_routes.py`に、旧設定を無視する回帰テストが残る）
 - Excel出力：表示項目がないセルに背景色を設定しない（列車欄の交互背景を使わない設定のとき）
+- P2.4a：RailwayStoreによる60分TTL・セッション所有確認・登録数制限とLRU整理・アップロード上限10MiB
+- P2.4b：サーバー側設定JSONを廃止し、各RailwayStoreエントリに設定を保持。同一セッション・同一内容の有効な再アップロードではエントリと設定を再利用。Cookieの`secure`属性は`OUDIAEXCEL_COOKIE_SECURE`で制御
 
 ### プレビューへの反映タイミング
 
@@ -82,7 +84,6 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 
 ### 未実装
 - プリセット機能
-- サーバー側設定JSONの廃止、`Railway`の期限付き管理、所有確認、アップロード上限（P2.4）
 
 ## 7. 共通設定モデルとプリセット（Step4）
 
@@ -117,7 +118,7 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 
 | 区分 | 内容 |
 |---|---|
-| P2.4 | Web：サーバー側設定JSONの廃止、`Railway`の期限付き管理（メモリのみ）、所有確認、アップロード上限、Cookieの`secure` |
+| P2.4 | 完了：Webの設定JSON廃止、RailwayStoreへの設定統合、TTL・所有確認・アップロード上限、Cookieの`secure`環境変数制御 |
 | P2.5 | Webのプリセット機能：ダウンロード／アップロード（正式な保存）、`localStorage`による作業復元。Windows版の検証・適用処理を再利用 |
 | P2.6 | Windowsの保存先変更：`%APPDATA%`をやめ、ユーザー選択のフォルダへ。**設計が未決**（ダイヤ固有設定の保存先とキー、保存対象の範囲、既存データの移行、`.oudproj`との整合） |
 | 周辺機能 | プリセットの削除・名前変更・インポート／エクスポートUI、`base_preset_id`の運用 |
@@ -133,7 +134,7 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 
 ## 12. 直近の開発状態
 
-- pytest：454 passed, 2 skipped（作業ツリーはクリーン）
-- 直近の完了：P2.1（Windows・Excelの`None`の描画）、P2.2a、P2.2b、P2.3、Excel出力の空欄セル背景色の修正
-- 次の作業：P2.4（Webのサーバー側設定JSON廃止と`Railway`の管理）
+- pytest：479 passed, 2 skipped（2026年12月23日、`pytest -s`）
+- 直近の完了：P2.1（Windows・Excelの`None`の描画）、P2.2a、P2.2b、P2.3、P2.4a、P2.4b、Excel出力の空欄セル背景色の修正
+- 次の作業：P2.5（Webのプリセット機能）
 - 

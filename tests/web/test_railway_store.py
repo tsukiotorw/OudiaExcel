@@ -121,6 +121,125 @@ def test_get_hides_missing_and_other_session_ids() -> None:
     assert store.get("missing-id", "session-a") is None
 
 
+def test_settings_are_saved_and_returned_as_independent_copies() -> None:
+    store = RailwayStore()
+    railway_id = store.register(_railway(), "file-key", "session-a")
+    aliases = {"A": "Alpha"}
+    display_settings = {"train": {"fill": None}}
+
+    assert store.save_settings(
+        railway_id,
+        "session-a",
+        aliases,
+        {"B": True},
+        train_type_colors={0: "123456"},
+        legend_settings={"show_legend": True},
+        display_settings=display_settings,
+    )
+
+    aliases["A"] = "Changed"
+    display_settings["train"]["fill"] = "FFFFFF"
+    settings = store.get_settings(railway_id, "session-a")
+    assert settings is not None
+    assert settings == {
+        "station_aliases": {"A": "Alpha"},
+        "station_no_mark": {"B": True},
+        "train_type_colors": {"0": "123456"},
+        "legend_settings": {"show_legend": True},
+        "display_settings": {"train": {"fill": None}},
+    }
+
+    settings["station_aliases"]["A"] = "Changed again"
+    settings["display_settings"]["train"]["fill"] = "000000"
+    saved_settings = store.get_settings(railway_id, "session-a")
+    assert saved_settings is not None
+    assert saved_settings["station_aliases"] == {
+        "A": "Alpha"
+    }
+
+
+def test_settings_require_the_railway_owner() -> None:
+    store = RailwayStore()
+    railway_id = store.register(_railway(), "file-key", "session-a")
+    assert store.save_settings(
+        railway_id,
+        "session-a",
+        {"A": "Alpha"},
+        {},
+    )
+
+    assert store.get_settings(railway_id, "session-b") is None
+    assert not store.save_settings(
+        railway_id,
+        "session-b",
+        {"A": "Foreign"},
+        {},
+    )
+    saved_settings = store.get_settings(railway_id, "session-a")
+    assert saved_settings is not None
+    assert saved_settings["station_aliases"] == {
+        "A": "Alpha"
+    }
+
+
+def test_settings_are_removed_when_railway_expires() -> None:
+    clock = MutableClock()
+    store = RailwayStore(clock)
+    railway_id = store.register(_railway(), "file-key", "session-a")
+    store.save_settings(railway_id, "session-a", {"A": "Alpha"}, {})
+
+    clock.advance(RAILWAY_TTL)
+
+    assert store.get_settings(railway_id, "session-a") is None
+    assert railway_id not in store._entries
+
+
+def test_settings_are_removed_when_railway_is_evicted() -> None:
+    clock = MutableClock()
+    store = RailwayStore(clock)
+    railway_ids = []
+
+    for index in range(MAX_RAILWAYS_PER_SESSION):
+        railway_id = store.register(_railway(str(index)), str(index), "session-a")
+        railway_ids.append(railway_id)
+        assert store.save_settings(
+            railway_id,
+            "session-a",
+            {"station": str(index)},
+            {},
+        )
+        clock.advance(1)
+
+    store.register(_railway("newest"), "newest", "session-a")
+
+    assert store.get_settings(railway_ids[0], "session-a") is None
+    assert store.get_settings(railway_ids[-1], "session-a") is not None
+
+
+def test_register_reuses_only_active_matching_session_and_file_key() -> None:
+    clock = MutableClock()
+    store = RailwayStore(clock)
+    railway_id = store.register(_railway("Original"), "file-a", "session-a")
+    store.save_settings(railway_id, "session-a", {"A": "Alpha"}, {})
+
+    clock.advance(RAILWAY_TTL - 1)
+    reused_id = store.register(_railway("Reuploaded"), "file-a", "session-a")
+    other_file_id = store.register(_railway(), "file-b", "session-a")
+    other_session_id = store.register(_railway(), "file-a", "session-b")
+
+    assert reused_id == railway_id
+    settings = store.get_settings(reused_id, "session-a")
+    assert settings is not None
+    assert settings["station_aliases"] == {
+        "A": "Alpha"
+    }
+    assert store.get_settings(other_file_id, "session-a") == {}
+    assert store.get_settings(other_session_id, "session-b") == {}
+
+    clock.advance(RAILWAY_TTL - 1)
+    assert store.get(reused_id, "session-a") is not None
+
+
 def test_cleanup_removes_expired_railways() -> None:
     clock = MutableClock()
     store = RailwayStore(clock)
@@ -169,3 +288,28 @@ def test_concurrent_register_get_and_cleanup_keep_limits_consistent() -> None:
         result = store.get(railway_id, session_id)
         if result is not None:
             assert result[0].name.startswith(session_id.removeprefix("session-"))
+
+
+def test_concurrent_settings_saves_remain_complete_and_isolated() -> None:
+    store = RailwayStore()
+    railway_id = store.register(_railway(), "file-key", "session-a")
+
+    def save_settings(worker_index: int) -> None:
+        assert store.save_settings(
+            railway_id,
+            "session-a",
+            {"station": str(worker_index)},
+            {},
+            display_settings={"worker": worker_index},
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(save_settings, range(100)))
+
+    settings = store.get_settings(railway_id, "session-a")
+    assert settings is not None
+    assert settings["station_aliases"]["station"] in {
+        str(index) for index in range(100)
+    }
+    assert settings["display_settings"]["worker"] in range(100)
+    assert len(settings["station_aliases"]) == 1

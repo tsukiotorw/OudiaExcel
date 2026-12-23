@@ -1,5 +1,6 @@
 
 import hashlib
+import os
 import re
 import secrets
 from dataclasses import replace
@@ -29,12 +30,9 @@ from src.timetable.display_layout import (
     merge_timetable_hours,
 )
 from src.web.railway_store import MAX_UPLOAD_BYTES, RailwayStore
-from src.web.settings import (
-    load_station_settings,
-    save_station_settings,
-)
 
 WEB_DIR = Path(__file__).resolve().parent
+_COOKIE_SECURE_ENV = "OUDIAEXCEL_COOKIE_SECURE"
 
 router = APIRouter()
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
@@ -252,17 +250,63 @@ def _set_session_cookie(
     is_new_session: bool,
 ) -> Response:
     """新規セッションの場合にCookieを設定する。"""
+    secure = _read_cookie_secure()
     if is_new_session:
         response.set_cookie(
             key="session_id",
             value=session_id,
             httponly=True,
             samesite="lax",
-            secure=False,
+            secure=secure,
             max_age=60 * 60 * 24 * 30,
         )
 
     return response
+
+
+def _read_cookie_secure() -> bool:
+    value = os.environ.get(_COOKIE_SECURE_ENV)
+    if value is None:
+        return False
+
+    normalized = value.strip().lower()
+    if normalized == "true":
+        return True
+    if normalized == "false":
+        return False
+
+    raise ValueError(
+        f"{_COOKIE_SECURE_ENV} must be 'true' or 'false', got {value!r}"
+    )
+
+
+def _load_railway_settings(
+    railway_id: str,
+    session_id: str,
+) -> dict | None:
+    return railway_store.get_settings(railway_id, session_id)
+
+
+def _save_railway_settings(
+    railway_id: str,
+    session_id: str,
+    station_aliases: dict[str, str],
+    station_no_mark: dict[str, bool],
+    train_type_colors: dict[int, str] | None = None,
+    train_type_fills: dict[int, str] | None = None,
+    legend_settings: dict[str, bool] | None = None,
+    display_settings: dict | None = None,
+) -> bool:
+    return railway_store.save_settings(
+        railway_id=railway_id,
+        session_id=session_id,
+        station_aliases=station_aliases,
+        station_no_mark=station_no_mark,
+        train_type_colors=train_type_colors,
+        train_type_fills=train_type_fills,
+        legend_settings=legend_settings,
+        display_settings=display_settings,
+    )
 
 
 def _apply_station_settings(
@@ -968,20 +1012,21 @@ def _render_page(
 ):
     active_tab = _normalize_active_tab(active_tab)
     railway = None
-    file_key = None
     if railway_id is not None:
         stored_railway = railway_store.get(railway_id, session_id)
         if stored_railway is None:
             error = _EXPIRED_RAILWAY_ERROR
         else:
-            railway, file_key = stored_railway
+            railway, _ = stored_railway
 
     timetable = None
     settings = {}
 
-    if railway is not None and file_key is not None:
-        settings = load_station_settings(session_id, file_key)
-        railway = _apply_station_settings(railway, settings)
+    if railway is not None and railway_id is not None:
+        stored_settings = _load_railway_settings(railway_id, session_id)
+        if stored_settings is not None:
+            settings = stored_settings
+            railway = _apply_station_settings(railway, settings)
 
     legend_settings = settings.get("legend_settings", {})
 
@@ -1764,7 +1809,7 @@ async def save_settings(
         )
         return _set_session_cookie(response, session_id, is_new_session)
 
-    railway, file_key = stored_railway
+    railway, _ = stored_railway
     form_data = await request.form()
     active_tab = _normalize_active_tab(form_data.get("active_tab"))
 
@@ -1789,7 +1834,7 @@ async def save_settings(
             station_no_mark[station.name] = True
 
     # 既存の表示設定を読み込む
-    existing_settings = load_station_settings(session_id, file_key)
+    existing_settings = _load_railway_settings(railway_id, session_id) or {}
     display_settings = existing_settings.get("display_settings", {})
 
     if not isinstance(display_settings, dict):
@@ -2562,9 +2607,9 @@ async def save_settings(
     }
 
 
-    save_station_settings(
+    saved = _save_railway_settings(
+        railway_id=railway_id,
         session_id=session_id,
-        file_key=file_key,
         station_aliases=station_aliases,
         station_no_mark=station_no_mark,
         train_type_colors=train_type_colors,
@@ -2572,6 +2617,13 @@ async def save_settings(
         legend_settings=legend_settings,
         display_settings=display_settings,
     )
+    if not saved:
+        response = _render_page(
+            request,
+            session_id=session_id,
+            railway_id=railway_id,
+        )
+        return _set_session_cookie(response, session_id, is_new_session)
 
     selected_index = None
     if station_index.strip():
@@ -2609,7 +2661,7 @@ async def export_excel(
         )
         return _set_session_cookie(response, session_id, is_new_session)
 
-    railway, file_key = stored_railway
+    railway, _ = stored_railway
     station = next(
         (item for item in railway.stations if item.index == station_index),
         None,
@@ -2624,7 +2676,25 @@ async def export_excel(
         return _set_session_cookie(response, session_id, is_new_session)
 
     await save_settings(request, railway_id, str(station_index))
-    settings = load_station_settings(session_id, file_key)
+    stored_railway = railway_store.get(railway_id, session_id)
+    if stored_railway is None:
+        response = _render_page(
+            request,
+            session_id=session_id,
+            railway_id=railway_id,
+        )
+        return _set_session_cookie(response, session_id, is_new_session)
+
+    railway, _ = stored_railway
+    settings = _load_railway_settings(railway_id, session_id)
+    if settings is None:
+        response = _render_page(
+            request,
+            session_id=session_id,
+            railway_id=railway_id,
+        )
+        return _set_session_cookie(response, session_id, is_new_session)
+
     railway = _apply_station_settings(railway, settings)
     station = next(
         item for item in railway.stations if item.index == station_index

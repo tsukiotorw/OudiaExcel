@@ -159,7 +159,7 @@ Station, Railway, Train, TrainType, StopTime, TimetableEntry, StationTimetable, 
 ### 6-4. Shared and UI-specific parts
 
 - Shared by Windows and Web: `src/models`, the `src/application` functions listed above, and in `src/timetable` the generator, display settings, and `ExcelWriter`.
-- Station settings persistence is **not** shared. Windows uses `src/application/station_alias_settings.py` (`load_display_config`, `save_station_settings`). Web uses `src/web/settings.py` (session- and file-based `load_station_settings`, `save_station_settings`).
+- Station settings persistence is **not** shared. Windows uses `src/application/station_alias_settings.py` (`load_display_config`, `save_station_settings`). Web keeps settings in each session-owned `RailwayStore` entry, with the same TTL and LRU lifetime as its `Railway`.
 - In Windows, `MainWindow` holds a `TimetableDisplayConfig` and passes it to both the preview and `export_station_timetable`.
 - In Web, `export_excel` in `src/web/routes.py` saves and reloads the form settings, regenerates the timetable, builds `TimetableDisplayConfig` through `_display_config_from_settings`, and then calls `export_station_timetable`.
 - `src/web/routes.py` currently contains settings-to-config conversion and orchestration. Follow the existing pattern; do not relocate this logic unless the user asks.
@@ -170,7 +170,7 @@ A display setting touches several places. Check each one that applies, and repor
 
 1. Windows: `DisplayConfigDialog` (`src/ui/display_config_dialog.py`) and `TimetablePreview`
 2. Windows: persistence in `src/application/station_alias_settings.py`
-3. Web: form handling in `save_settings` and `src/web/settings.py`
+3. Web: form handling in `src/web/routes.py` and in-memory persistence in `src/web/railway_store.py`
 4. Web: preview preparation in `_render_page`
 5. Web: `_display_config_from_settings` and `export_excel`
 6. `TimetableDisplayConfig`

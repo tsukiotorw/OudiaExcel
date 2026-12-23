@@ -139,7 +139,7 @@ def _render_layout_page(
     )
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: settings,
     )
     monkeypatch.setattr(
@@ -225,14 +225,15 @@ def _post_settings(
     )
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
 
     form_data = {
         "railway_id": railway_id,
@@ -340,7 +341,7 @@ def test_preview_uses_station_settings_without_mutating_stored_railway(
     }
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: {"station_aliases": aliases},
     )
     generated = []
@@ -1221,7 +1222,7 @@ def test_render_page_preserves_existing_context_and_adds_timetable_layout(
     )
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: {},
     )
 
@@ -1627,14 +1628,15 @@ def test_settings_render_direction_header_fills(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     form_data = {
         "railway_id": railway_id,
         "station_index": str(parsed_railway.stations[0].index),
@@ -1697,13 +1699,13 @@ def test_excel_export_downloads_selected_station(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: deepcopy(saved_settings),
     )
     monkeypatch.setattr(
         routes,
-        "save_station_settings",
-        lambda **_kwargs: None,
+        "_save_railway_settings",
+        lambda **_kwargs: True,
     )
     exported_timetables = []
     export_timetable = routes.export_station_timetable
@@ -1847,7 +1849,7 @@ def test_upload_accepts_file_at_size_limit(monkeypatch) -> None:
         return Railway("Upload", stations=[Station(0, "A")])
 
     monkeypatch.setattr(routes, "load_oud2", load_railway)
-    monkeypatch.setattr(routes, "load_station_settings", lambda *_args: {})
+    monkeypatch.setattr(routes, "_load_railway_settings", lambda *_args: {})
 
     response = _test_client().post(
         "/",
@@ -1983,14 +1985,15 @@ def test_hour_column_mode_is_saved_and_restored(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -2147,18 +2150,19 @@ def test_excel_export_receives_saved_center_hour_column_mode(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
     def export_timetable(_timetable, output_path, display_config) -> None:
         exported_configs.append(display_config)
         output_path.write_bytes(b"xlsx-placeholder")
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     monkeypatch.setattr(routes, "export_station_timetable", export_timetable)
     response = _test_client().post(
         "/export/excel",
@@ -2251,14 +2255,15 @@ def test_settings_save_and_render_train_font_names(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     form_data = {
         "railway_id": railway_id,
         "station_index": str(parsed_railway.stations[0].index),
@@ -2286,14 +2291,15 @@ def test_settings_save_and_render_individual_entry_fonts(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -2363,14 +2369,15 @@ def test_settings_individual_fonts_preserve_missing_and_clear_empty(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -2441,13 +2448,13 @@ def test_settings_save_train_fill_preserves_saved_color_or_none(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: saved_settings,
     )
     monkeypatch.setattr(
         routes,
-        "save_station_settings",
-        lambda **kwargs: saved_settings.update(kwargs),
+        "_save_railway_settings",
+        lambda **kwargs: (saved_settings.update(kwargs) or True),
     )
 
     form_data = {
@@ -2480,14 +2487,15 @@ def test_settings_save_new_display_controls(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -2598,14 +2606,15 @@ def test_settings_save_and_restore_train_layout_settings(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -2698,14 +2707,15 @@ def test_settings_missing_train_layout_fields_preserve_saved_values(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -2760,14 +2770,15 @@ def test_settings_invalid_train_layout_submission_uses_saved_value(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -2790,14 +2801,15 @@ def test_train_column_width_is_saved_and_rendered_in_settings_form(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -3017,3 +3029,120 @@ def test_settings_invalid_or_missing_active_tab_falls_back(
             html,
         )
         assert html.count('aria-selected="true"') == 1
+
+
+def test_reuploading_same_file_reuses_railway_settings(monkeypatch) -> None:
+    session_id = "same-file-upload-session"
+    uploaded_railway = Railway(
+        "Upload",
+        stations=[Station(0, "A")],
+    )
+    monkeypatch.setattr(
+        routes,
+        "load_oud2",
+        lambda _path: uploaded_railway,
+    )
+    client = _test_client(session_id)
+
+    def upload():
+        return client.post(
+            "/",
+            files={
+                "file": (
+                    "same.oud2",
+                    BytesIO(b"same railway bytes"),
+                    "application/octet-stream",
+                )
+            },
+        )
+
+    first_response = upload()
+    first_id_match = re.search(
+        r'<input type="hidden" name="railway_id" value="([^"]+)"',
+        first_response.text,
+    )
+    assert first_id_match is not None
+    first_railway_id = first_id_match.group(1)
+    save_response = client.post(
+        "/settings",
+        data={
+            "railway_id": first_railway_id,
+            "station_index": "0",
+            "alias_0": "AA",
+            "no_mark_0": "true",
+            "show_legend": "true",
+            "header_font_name": "Upload Header",
+        },
+    )
+    assert save_response.status_code == 200
+
+    second_response = upload()
+    second_id_match = re.search(
+        r'<input type="hidden" name="railway_id" value="([^"]+)"',
+        second_response.text,
+    )
+
+    assert second_id_match is not None
+    assert second_id_match.group(1) == first_railway_id
+    assert re.search(
+        r'name="alias_0"\s+value="AA"',
+        second_response.text,
+    )
+    assert re.search(
+        r'name="no_mark_0"[\s\S]{0,200}?checked',
+        second_response.text,
+    )
+    assert routes.railway_store.get_settings(
+        first_railway_id,
+        session_id,
+    )["legend_settings"]["show_legend"] is True
+    assert routes._display_config_from_settings(
+        routes.railway_store.get_settings(first_railway_id, session_id)
+    ).header_font_name == "Upload Header"
+
+
+def test_session_cookie_secure_environment_setting(monkeypatch) -> None:
+    monkeypatch.delenv("OUDIAEXCEL_COOKIE_SECURE", raising=False)
+    default_response = routes._set_session_cookie(
+        routes.HTMLResponse(""),
+        "cookie-session",
+        True,
+    )
+    default_cookie = default_response.headers["set-cookie"].lower()
+    assert "; secure" not in default_cookie
+    assert "httponly" in default_cookie
+    assert "samesite=lax" in default_cookie
+    assert "max-age=2592000" in default_cookie
+
+    for value, expected_secure in (
+        ("true", True),
+        ("TRUE", True),
+        ("false", False),
+        ("FaLsE", False),
+    ):
+        monkeypatch.setenv("OUDIAEXCEL_COOKIE_SECURE", value)
+        response = routes._set_session_cookie(
+            routes.HTMLResponse(""),
+            "cookie-session",
+            True,
+        )
+        cookie = response.headers["set-cookie"].lower()
+        assert ("; secure" in cookie) is expected_secure
+        assert "httponly" in cookie
+        assert "samesite=lax" in cookie
+        assert "max-age=2592000" in cookie
+
+
+@pytest.mark.parametrize("value", ("", "yes", "1", "invalid"))
+def test_invalid_session_cookie_secure_setting_fails_clearly(
+    monkeypatch,
+    value: str,
+) -> None:
+    monkeypatch.setenv("OUDIAEXCEL_COOKIE_SECURE", value)
+
+    with pytest.raises(ValueError, match="OUDIAEXCEL_COOKIE_SECURE"):
+        routes._set_session_cookie(
+            routes.HTMLResponse(""),
+            "cookie-session",
+            True,
+        )
