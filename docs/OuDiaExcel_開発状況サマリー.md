@@ -59,6 +59,7 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 ## 6. Web版の実装状況
 
 ### 実装済み
+
 - 列車情報の上下段レイアウト、時刻欄の位置（`hour_column_mode`）、列車欄の幅
 - 表示設定UIの6タブ化、PNG出力（ブラウザ内で生成）
 - フォント設定方式（`destination_font_mode`、`train_type_font_mode`、`minute_font_mode`）：入力欄、保存・復元、共通モデルへの反映、プレビュー、Excel出力まで移植済み
@@ -66,8 +67,32 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 - `title_fill`と`hour_fill`のCSS黒背景の廃止、`hour_fill`の背景色の決定（P2.2b）
 - 表示設定のデフォルト値を`TimetableDisplayConfig()`に統一（P2.3）。`None`を実色に置き換えない。`train_fill_enabled`と`train_fill`を分離（無効にしても保存済みの色を保持）。`minute_color_mode`の既定値は`"custom"`。`show_station_legend`関連コードは`src/`から除去（`tests/web/test_routes.py`に、旧設定を無視する回帰テストが残る）
 - Excel出力：表示項目がないセルに背景色を設定しない（列車欄の交互背景を使わない設定のとき）
-- P2.4a：RailwayStoreによる60分TTL・セッション所有確認・登録数制限とLRU整理・アップロード上限10MiB
-- P2.4b：サーバー側設定JSONを廃止し、各RailwayStoreエントリに設定を保持。同一セッション・同一内容の有効な再アップロードではエントリと設定を再利用。Cookieの`secure`属性は`OUDIAEXCEL_COOKIE_SECURE`で制御
+
+#### P2.4a：RailwayStoreの導入
+
+- `RailwayStore`による路線データの一時管理
+- TTL：最終アクセスから60分
+- セッション所有確認による他セッションからのアクセス防止
+- 登録数制限：全体50件、1セッションあたり5件
+- 上限を超えた場合はLRU方式で古いエントリを整理
+- `.oud2`ファイルのアップロード上限：10MiB（10,485,760バイト）
+- TTLの経過時間管理には`time.monotonic()`を使用
+
+#### P2.4b：設定データのRailwayStore統合
+
+- サーバー側設定JSONを廃止し、各RailwayStoreエントリに設定を保持
+- RailwayのTTL切れやLRU整理に伴い、関連する設定も同時に破棄
+- 同一セッション・同一内容の有効な再アップロードでは、既存エントリと設定を再利用し、TTLを延長
+- 異なるセッション・異なるファイル間では設定を共有しない
+- 設定の読み書きではコピーを使用し、意図しない内部データの変更を防止
+
+#### Cookieの`secure`属性
+
+- 環境変数`OUDIAEXCEL_COOKIE_SECURE`で制御
+- 未設定時の既定値は`false`
+- `true`または`false`を指定可能（大文字・小文字を区別しない）
+- それ以外の値は設定エラーとする
+- 本番環境ではHTTPS利用を前提に`true`を設定する
 
 ### プレビューへの反映タイミング
 
@@ -83,16 +108,19 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 - 駅略称・無印設定（同名駅の入力欄を同期するJSはあるが、プレビューの描画更新はない）
 
 ### 未実装
+
 - プリセット機能
 
 ## 7. 共通設定モデルとプリセット（Step4）
 
 ### 共通設定モデル
+
 - `minute_color_mode`（`legend`／`custom`、既定`"custom"`）を追加済み。分の文字色の決定順は、種別色、`minute_font_color`（空文字は未設定）、モード別（`legend`は`legend_font_color`、`custom`は`train_font_color`）。
 - `train_fill_enabled`、`show_station_legend`は共通設定に取り込まない。後者はWindowsの`show_destination_legend`と機能が重複する。
 - `use_train_type_short_name`はデザイン設定として、プリセット対象。
 
 ### プリセットJSON v2（Windows版で実装済み）
+
 - `version: 2`のみ。v1は読み込み拒否。公式プリセットJSON（`keio.json`、`jr_east.json`）は`version: 2`で、中身は空（`presets: []`）。
 - 列車種別インデックス依存の6項目（`train_type_colors`、`train_type_fills`、`train_type_visible`、`train_type_column_visible`、`train_type_minute_highlight_enabled`、`train_type_minute_highlight_fills`）は、プリセットに含めない。定義は`_TRAIN_TYPE_CONFIG_FIELDS`の1か所。読み込み時は無視し、適用時は現在値を保持する。
 - 未知の項目は、`config`直下のものを`Preset.extra_config`に保持して書き戻す（表示設定には適用しない）。罫線の入れ子の未知キーは拒否。
@@ -134,7 +162,29 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 
 ## 12. 直近の開発状態
 
+### テスト結果
+
 - pytest：479 passed, 2 skipped（2026年12月23日、`pytest -s`）
-- 直近の完了：P2.1（Windows・Excelの`None`の描画）、P2.2a、P2.2b、P2.3、P2.4a、P2.4b、Excel出力の空欄セル背景色の修正
-- 次の作業：P2.5（Webのプリセット機能）
-- 
+
+### 直近の完了
+
+- P2.1（Windows・Excelの`None`の描画）
+- P2.2a、P2.2b、P2.3
+- P2.4a、P2.4b
+- Excel出力の空欄セル背景色の修正
+
+### P2.4の動作確認状況
+
+**手動動作確認済み**
+- Web版の基本動作・ファイル読み込み
+- 表示設定の保存・復元
+- セッション間・ファイル間の設定分離
+- Excel出力
+
+**未確認（環境・サンプルファイルの制約）**
+- 10MiBを超える実際の`.oud2`ファイルを使ったアップロード上限の確認。アップロード上限に関する自動テストは実施済み。
+- Railway本番環境での`OUDIAEXCEL_COOKIE_SECURE=true`設定と、HTTPS通信時のCookie属性確認。本番環境が未構築のため未確認。環境変数の値の判定処理は自動テスト済み。
+
+### 次の作業
+
+- P2.5（Webのプリセット機能）
