@@ -902,6 +902,14 @@ def _display_config_from_settings(
         train_settings.get("minute_font_color")
     )
 
+    config.striped_train_fill = (
+        _valid_choice(
+            train_settings.get("striped_train_fill"),
+            ("none", "both", "metadata", "minute"),
+        )
+        or config.striped_train_fill
+    )
+
     try:
         row_height = float(legend["row_height"])
     except (TypeError, ValueError):

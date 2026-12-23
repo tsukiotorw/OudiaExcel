@@ -2118,9 +2118,16 @@ def test_center_hour_grid_renders_shared_explicit_rows_and_fallback_cells(
     assert 'data-full-name="Express" data-short-name="Exp"' in html
 
 
+@pytest.mark.parametrize(
+    "striped_train_fill",
+    ["none", "both", "metadata", "minute"],
+)
+
+
 def test_excel_export_receives_saved_center_hour_column_mode(
     parsed_railway,
     monkeypatch,
+    striped_train_fill: str,
 ) -> None:
     file_key = "center-export-file"
     saved_settings = {
@@ -2143,6 +2150,7 @@ def test_excel_export_receives_saved_center_hour_column_mode(
                 "metadata_order": "train_type_first",
                 "train_upper_row_height": 16.5,
                 "train_lower_row_height": 25.0,
+                "striped_train_fill": striped_train_fill,
             },
         }
     }
@@ -2192,7 +2200,7 @@ def test_excel_export_receives_saved_center_hour_column_mode(
     assert exported_configs[0].minute_font_mode == "train_type"
     assert exported_configs[0].train_upper_row_height == 16.5
     assert exported_configs[0].train_lower_row_height == 25.0
-
+    assert exported_configs[0].striped_train_fill == striped_train_fill
 
 @pytest.mark.parametrize(
     ("form_fonts", "existing_fonts", "expected_fonts"),

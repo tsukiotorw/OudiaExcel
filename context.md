@@ -1,117 +1,8 @@
-﻿## .\src\web\railway_store.py
-```py
-from __future__ import annotations
-
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from threading import RLock
-from typing import Callable
-from uuid import uuid4
-
-from src.models.railway import Railway
-
-RAILWAY_TTL = timedelta(minutes=60)
-MAX_RAILWAYS = 50
-MAX_RAILWAYS_PER_SESSION = 5
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024
-
-
-@dataclass(slots=True)
-class _RailwayEntry:
-    railway: Railway
-    file_key: str
-    session_id: str
-    last_used: datetime
-
-
-# このインメモリストアは単一ワーカーでの運用を前提とする。
-class RailwayStore:
-    """単一ワーカー運用を前提としたスレッドセーフなRailway一時ストア。"""
-
-    def __init__(
-        self,
-        clock: Callable[[], datetime] | None = None,
-    ) -> None:
-        self._clock = clock or (lambda: datetime.now(timezone.utc))
-        self._entries: dict[str, _RailwayEntry] = {}
-        self._lock = RLock()
-
-    def register(
-        self,
-        railway: Railway,
-        file_key: str,
-        session_id: str,
-    ) -> str:
-        with self._lock:
-            now = self._clock()
-            self._cleanup(now)
-
-            session_entries = [
-                (railway_id, entry)
-                for railway_id, entry in self._entries.items()
-                if entry.session_id == session_id
-            ]
-            while len(session_entries) >= MAX_RAILWAYS_PER_SESSION:
-                self._remove_oldest(session_entries)
-                session_entries = [
-                    (railway_id, entry)
-                    for railway_id, entry in self._entries.items()
-                    if entry.session_id == session_id
-                ]
-
-            while len(self._entries) >= MAX_RAILWAYS:
-                self._remove_oldest(list(self._entries.items()))
-
-            railway_id = uuid4().hex
-            self._entries[railway_id] = _RailwayEntry(
-                railway=railway,
-                file_key=file_key,
-                session_id=session_id,
-                last_used=now,
-            )
-            return railway_id
-
-    def get(
-        self,
-        railway_id: str,
-        session_id: str,
-    ) -> tuple[Railway, str] | None:
-        with self._lock:
-            now = self._clock()
-            self._cleanup(now)
-            entry = self._entries.get(railway_id)
-            if entry is None or entry.session_id != session_id:
-                return None
-
-            entry.last_used = now
-            return entry.railway, entry.file_key
-
-    def cleanup(self) -> None:
-        with self._lock:
-            self._cleanup(self._clock())
-
-    def _cleanup(self, now: datetime) -> None:
-        expired_ids = [
-            railway_id
-            for railway_id, entry in self._entries.items()
-            if now - entry.last_used >= RAILWAY_TTL
-        ]
-        for railway_id in expired_ids:
-            del self._entries[railway_id]
-
-    def _remove_oldest(
-        self,
-        entries: list[tuple[str, _RailwayEntry]],
-    ) -> None:
-        railway_id, _ = min(entries, key=lambda item: item[1].last_used)
-        del self._entries[railway_id]
-
-```
-
-## .\src\web\routes.py
+﻿## .\src\web\routes.py
 ```py
 
 import hashlib
+import os
 import re
 import secrets
 from dataclasses import replace
@@ -141,12 +32,9 @@ from src.timetable.display_layout import (
     merge_timetable_hours,
 )
 from src.web.railway_store import MAX_UPLOAD_BYTES, RailwayStore
-from src.web.settings import (
-    load_station_settings,
-    save_station_settings,
-)
 
 WEB_DIR = Path(__file__).resolve().parent
+_COOKIE_SECURE_ENV = "OUDIAEXCEL_COOKIE_SECURE"
 
 router = APIRouter()
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
@@ -364,17 +252,63 @@ def _set_session_cookie(
     is_new_session: bool,
 ) -> Response:
     """新規セッションの場合にCookieを設定する。"""
+    secure = _read_cookie_secure()
     if is_new_session:
         response.set_cookie(
             key="session_id",
             value=session_id,
             httponly=True,
             samesite="lax",
-            secure=False,
+            secure=secure,
             max_age=60 * 60 * 24 * 30,
         )
 
     return response
+
+
+def _read_cookie_secure() -> bool:
+    value = os.environ.get(_COOKIE_SECURE_ENV)
+    if value is None:
+        return False
+
+    normalized = value.strip().lower()
+    if normalized == "true":
+        return True
+    if normalized == "false":
+        return False
+
+    raise ValueError(
+        f"{_COOKIE_SECURE_ENV} must be 'true' or 'false', got {value!r}"
+    )
+
+
+def _load_railway_settings(
+    railway_id: str,
+    session_id: str,
+) -> dict | None:
+    return railway_store.get_settings(railway_id, session_id)
+
+
+def _save_railway_settings(
+    railway_id: str,
+    session_id: str,
+    station_aliases: dict[str, str],
+    station_no_mark: dict[str, bool],
+    train_type_colors: dict[int, str] | None = None,
+    train_type_fills: dict[int, str] | None = None,
+    legend_settings: dict[str, bool] | None = None,
+    display_settings: dict | None = None,
+) -> bool:
+    return railway_store.save_settings(
+        railway_id=railway_id,
+        session_id=session_id,
+        station_aliases=station_aliases,
+        station_no_mark=station_no_mark,
+        train_type_colors=train_type_colors,
+        train_type_fills=train_type_fills,
+        legend_settings=legend_settings,
+        display_settings=display_settings,
+    )
 
 
 def _apply_station_settings(
@@ -1080,20 +1014,21 @@ def _render_page(
 ):
     active_tab = _normalize_active_tab(active_tab)
     railway = None
-    file_key = None
     if railway_id is not None:
         stored_railway = railway_store.get(railway_id, session_id)
         if stored_railway is None:
             error = _EXPIRED_RAILWAY_ERROR
         else:
-            railway, file_key = stored_railway
+            railway, _ = stored_railway
 
     timetable = None
     settings = {}
 
-    if railway is not None and file_key is not None:
-        settings = load_station_settings(session_id, file_key)
-        railway = _apply_station_settings(railway, settings)
+    if railway is not None and railway_id is not None:
+        stored_settings = _load_railway_settings(railway_id, session_id)
+        if stored_settings is not None:
+            settings = stored_settings
+            railway = _apply_station_settings(railway, settings)
 
     legend_settings = settings.get("legend_settings", {})
 
@@ -1876,7 +1811,7 @@ async def save_settings(
         )
         return _set_session_cookie(response, session_id, is_new_session)
 
-    railway, file_key = stored_railway
+    railway, _ = stored_railway
     form_data = await request.form()
     active_tab = _normalize_active_tab(form_data.get("active_tab"))
 
@@ -1901,7 +1836,7 @@ async def save_settings(
             station_no_mark[station.name] = True
 
     # 既存の表示設定を読み込む
-    existing_settings = load_station_settings(session_id, file_key)
+    existing_settings = _load_railway_settings(railway_id, session_id) or {}
     display_settings = existing_settings.get("display_settings", {})
 
     if not isinstance(display_settings, dict):
@@ -2674,9 +2609,9 @@ async def save_settings(
     }
 
 
-    save_station_settings(
+    saved = _save_railway_settings(
+        railway_id=railway_id,
         session_id=session_id,
-        file_key=file_key,
         station_aliases=station_aliases,
         station_no_mark=station_no_mark,
         train_type_colors=train_type_colors,
@@ -2684,6 +2619,13 @@ async def save_settings(
         legend_settings=legend_settings,
         display_settings=display_settings,
     )
+    if not saved:
+        response = _render_page(
+            request,
+            session_id=session_id,
+            railway_id=railway_id,
+        )
+        return _set_session_cookie(response, session_id, is_new_session)
 
     selected_index = None
     if station_index.strip():
@@ -2721,7 +2663,7 @@ async def export_excel(
         )
         return _set_session_cookie(response, session_id, is_new_session)
 
-    railway, file_key = stored_railway
+    railway, _ = stored_railway
     station = next(
         (item for item in railway.stations if item.index == station_index),
         None,
@@ -2736,7 +2678,25 @@ async def export_excel(
         return _set_session_cookie(response, session_id, is_new_session)
 
     await save_settings(request, railway_id, str(station_index))
-    settings = load_station_settings(session_id, file_key)
+    stored_railway = railway_store.get(railway_id, session_id)
+    if stored_railway is None:
+        response = _render_page(
+            request,
+            session_id=session_id,
+            railway_id=railway_id,
+        )
+        return _set_session_cookie(response, session_id, is_new_session)
+
+    railway, _ = stored_railway
+    settings = _load_railway_settings(railway_id, session_id)
+    if settings is None:
+        response = _render_page(
+            request,
+            session_id=session_id,
+            railway_id=railway_id,
+        )
+        return _set_session_cookie(response, session_id, is_new_session)
+
     railway = _apply_station_settings(railway, settings)
     station = next(
         item for item in railway.stations if item.index == station_index
@@ -2771,183 +2731,6 @@ async def export_excel(
         if not complete:
             output_path.unlink(missing_ok=True)
 
-
-```
-
-## .\tests\web\test_railway_store.py
-```py
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
-
-from src.models.railway import Railway
-from src.web.railway_store import (
-    MAX_RAILWAYS,
-    MAX_RAILWAYS_PER_SESSION,
-    RAILWAY_TTL,
-    RailwayStore,
-)
-
-
-class MutableClock:
-    def __init__(self) -> None:
-        self.current = datetime(2026, 1, 1, tzinfo=timezone.utc)
-
-    def __call__(self) -> datetime:
-        return self.current
-
-    def advance(self, delta: timedelta) -> None:
-        self.current += delta
-
-
-def _railway(name: str = "Test Railway") -> Railway:
-    return Railway(name=name)
-
-
-def test_register_and_get_railway() -> None:
-    store = RailwayStore()
-    railway = _railway()
-
-    railway_id = store.register(railway, "file-key", "session-a")
-
-    assert store.get(railway_id, "session-a") == (railway, "file-key")
-
-
-def test_get_rejects_railway_after_idle_expiration() -> None:
-    clock = MutableClock()
-    store = RailwayStore(clock)
-    railway_id = store.register(_railway(), "file-key", "session-a")
-
-    clock.advance(RAILWAY_TTL)
-
-    assert store.get(railway_id, "session-a") is None
-
-
-def test_get_updates_last_used_time_and_extends_expiration() -> None:
-    clock = MutableClock()
-    store = RailwayStore(clock)
-    railway_id = store.register(_railway(), "file-key", "session-a")
-
-    clock.advance(RAILWAY_TTL - timedelta(minutes=1))
-    assert store.get(railway_id, "session-a") is not None
-    clock.advance(RAILWAY_TTL - timedelta(minutes=1))
-    assert store.get(railway_id, "session-a") is not None
-
-
-def test_global_limit_evicts_oldest_railway() -> None:
-    clock = MutableClock()
-    store = RailwayStore(clock)
-    railway_ids = []
-
-    for index in range(MAX_RAILWAYS):
-        railway_ids.append(
-            store.register(_railway(str(index)), str(index), f"session-{index}")
-        )
-        clock.advance(timedelta(seconds=1))
-
-    newest_id = store.register(
-        _railway("newest"),
-        "newest",
-        "new-session",
-    )
-
-    assert store.get(railway_ids[0], "session-0") is None
-    assert store.get(railway_ids[-1], f"session-{MAX_RAILWAYS - 1}") is not None
-    assert store.get(newest_id, "new-session") is not None
-
-
-def test_session_limit_evicts_oldest_railway_for_that_session() -> None:
-    clock = MutableClock()
-    store = RailwayStore(clock)
-    railway_ids = []
-
-    for index in range(MAX_RAILWAYS_PER_SESSION):
-        railway_ids.append(
-            store.register(_railway(str(index)), str(index), "session-a")
-        )
-        clock.advance(timedelta(seconds=1))
-
-    newest_id = store.register(_railway("newest"), "newest", "session-a")
-
-    assert store.get(railway_ids[0], "session-a") is None
-    assert store.get(railway_ids[-1], "session-a") is not None
-    assert store.get(newest_id, "session-a") is not None
-
-
-def test_lru_eviction_preserves_recently_used_railway() -> None:
-    clock = MutableClock()
-    store = RailwayStore(clock)
-    railway_ids = []
-
-    for index in range(MAX_RAILWAYS_PER_SESSION):
-        railway_ids.append(
-            store.register(_railway(str(index)), str(index), "session-a")
-        )
-        clock.advance(timedelta(seconds=1))
-
-    assert store.get(railway_ids[0], "session-a") is not None
-    newest_id = store.register(_railway("newest"), "newest", "session-a")
-
-    assert store.get(railway_ids[0], "session-a") is not None
-    assert store.get(railway_ids[1], "session-a") is None
-    assert store.get(newest_id, "session-a") is not None
-
-
-def test_get_hides_missing_and_other_session_ids() -> None:
-    store = RailwayStore()
-    railway_id = store.register(_railway(), "file-key", "session-a")
-
-    assert store.get(railway_id, "session-b") is None
-    assert store.get("missing-id", "session-a") is None
-
-
-def test_cleanup_removes_expired_railways() -> None:
-    clock = MutableClock()
-    store = RailwayStore(clock)
-    railway_id = store.register(_railway(), "file-key", "session-a")
-
-    clock.advance(RAILWAY_TTL)
-    store.cleanup()
-
-    assert not store._entries
-    assert store.get(railway_id, "session-a") is None
-
-
-def test_concurrent_register_get_and_cleanup_keep_limits_consistent() -> None:
-    store = RailwayStore()
-
-    def register_many(worker_index: int) -> list[tuple[str, str]]:
-        session_id = f"session-{worker_index}"
-        ids = [
-            store.register(
-                _railway(f"{worker_index}-{item_index}"),
-                f"file-{worker_index}-{item_index}",
-                session_id,
-            )
-            for item_index in range(20)
-        ]
-        for railway_id in ids:
-            store.get(railway_id, session_id)
-        store.cleanup()
-        return [(railway_id, session_id) for railway_id in ids]
-
-    with ThreadPoolExecutor(max_workers=8) as executor:
-        registered = [
-            item
-            for result in executor.map(register_many, range(8))
-            for item in result
-        ]
-
-    assert len(store._entries) <= MAX_RAILWAYS
-    for session_id in {owner for _, owner in registered}:
-        assert sum(
-            entry.session_id == session_id
-            for entry in store._entries.values()
-        ) <= MAX_RAILWAYS_PER_SESSION
-
-    for railway_id, session_id in registered:
-        result = store.get(railway_id, session_id)
-        if result is not None:
-            assert result[0].name.startswith(session_id.removeprefix("session-"))
 
 ```
 
@@ -3094,7 +2877,7 @@ def _render_layout_page(
     )
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: settings,
     )
     monkeypatch.setattr(
@@ -3180,14 +2963,15 @@ def _post_settings(
     )
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
 
     form_data = {
         "railway_id": railway_id,
@@ -3295,7 +3079,7 @@ def test_preview_uses_station_settings_without_mutating_stored_railway(
     }
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: {"station_aliases": aliases},
     )
     generated = []
@@ -4176,7 +3960,7 @@ def test_render_page_preserves_existing_context_and_adds_timetable_layout(
     )
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: {},
     )
 
@@ -4582,14 +4366,15 @@ def test_settings_render_direction_header_fills(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     form_data = {
         "railway_id": railway_id,
         "station_index": str(parsed_railway.stations[0].index),
@@ -4652,13 +4437,13 @@ def test_excel_export_downloads_selected_station(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: deepcopy(saved_settings),
     )
     monkeypatch.setattr(
         routes,
-        "save_station_settings",
-        lambda **_kwargs: None,
+        "_save_railway_settings",
+        lambda **_kwargs: True,
     )
     exported_timetables = []
     export_timetable = routes.export_station_timetable
@@ -4760,7 +4545,7 @@ def test_upload_selects_first_station_and_renders_web_controls() -> None:
 def test_missing_expired_and_foreign_ids_share_the_same_error(
     monkeypatch,
 ) -> None:
-    current_time = [datetime(2026, 1, 1, tzinfo=timezone.utc)]
+    current_time = [0.0]
     store = RailwayStore(clock=lambda: current_time[0])
     expired_id = store.register(Railway("Expired"), "expired", "owner")
     current_time[0] += RAILWAY_TTL
@@ -4802,7 +4587,7 @@ def test_upload_accepts_file_at_size_limit(monkeypatch) -> None:
         return Railway("Upload", stations=[Station(0, "A")])
 
     monkeypatch.setattr(routes, "load_oud2", load_railway)
-    monkeypatch.setattr(routes, "load_station_settings", lambda *_args: {})
+    monkeypatch.setattr(routes, "_load_railway_settings", lambda *_args: {})
 
     response = _test_client().post(
         "/",
@@ -4938,14 +4723,15 @@ def test_hour_column_mode_is_saved_and_restored(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -5102,18 +4888,19 @@ def test_excel_export_receives_saved_center_hour_column_mode(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
     def export_timetable(_timetable, output_path, display_config) -> None:
         exported_configs.append(display_config)
         output_path.write_bytes(b"xlsx-placeholder")
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     monkeypatch.setattr(routes, "export_station_timetable", export_timetable)
     response = _test_client().post(
         "/export/excel",
@@ -5206,14 +4993,15 @@ def test_settings_save_and_render_train_font_names(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     form_data = {
         "railway_id": railway_id,
         "station_index": str(parsed_railway.stations[0].index),
@@ -5241,14 +5029,15 @@ def test_settings_save_and_render_individual_entry_fonts(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -5318,14 +5107,15 @@ def test_settings_individual_fonts_preserve_missing_and_clear_empty(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -5396,13 +5186,13 @@ def test_settings_save_train_fill_preserves_saved_color_or_none(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda *_args: saved_settings,
     )
     monkeypatch.setattr(
         routes,
-        "save_station_settings",
-        lambda **kwargs: saved_settings.update(kwargs),
+        "_save_railway_settings",
+        lambda **kwargs: (saved_settings.update(kwargs) or True),
     )
 
     form_data = {
@@ -5435,14 +5225,15 @@ def test_settings_save_new_display_controls(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -5553,14 +5344,15 @@ def test_settings_save_and_restore_train_layout_settings(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -5653,14 +5445,15 @@ def test_settings_missing_train_layout_fields_preserve_saved_values(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -5715,14 +5508,15 @@ def test_settings_invalid_train_layout_submission_uses_saved_value(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -5745,14 +5539,15 @@ def test_train_column_width_is_saved_and_rendered_in_settings_form(
     railway_id = _register_railway(parsed_railway, file_key)
     monkeypatch.setattr(
         routes,
-        "load_station_settings",
+        "_load_railway_settings",
         lambda _session_id, _file_key: saved_settings,
     )
 
-    def save_settings(**kwargs) -> None:
+    def save_settings(**kwargs) -> bool:
         saved_settings.update(kwargs)
+        return True
 
-    monkeypatch.setattr(routes, "save_station_settings", save_settings)
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
     response = _test_client().post(
         "/settings",
         data={
@@ -5972,6 +5767,123 @@ def test_settings_invalid_or_missing_active_tab_falls_back(
             html,
         )
         assert html.count('aria-selected="true"') == 1
+
+
+def test_reuploading_same_file_reuses_railway_settings(monkeypatch) -> None:
+    session_id = "same-file-upload-session"
+    uploaded_railway = Railway(
+        "Upload",
+        stations=[Station(0, "A")],
+    )
+    monkeypatch.setattr(
+        routes,
+        "load_oud2",
+        lambda _path: uploaded_railway,
+    )
+    client = _test_client(session_id)
+
+    def upload():
+        return client.post(
+            "/",
+            files={
+                "file": (
+                    "same.oud2",
+                    BytesIO(b"same railway bytes"),
+                    "application/octet-stream",
+                )
+            },
+        )
+
+    first_response = upload()
+    first_id_match = re.search(
+        r'<input type="hidden" name="railway_id" value="([^"]+)"',
+        first_response.text,
+    )
+    assert first_id_match is not None
+    first_railway_id = first_id_match.group(1)
+    save_response = client.post(
+        "/settings",
+        data={
+            "railway_id": first_railway_id,
+            "station_index": "0",
+            "alias_0": "AA",
+            "no_mark_0": "true",
+            "show_legend": "true",
+            "header_font_name": "Upload Header",
+        },
+    )
+    assert save_response.status_code == 200
+
+    second_response = upload()
+    second_id_match = re.search(
+        r'<input type="hidden" name="railway_id" value="([^"]+)"',
+        second_response.text,
+    )
+
+    assert second_id_match is not None
+    assert second_id_match.group(1) == first_railway_id
+    assert re.search(
+        r'name="alias_0"\s+value="AA"',
+        second_response.text,
+    )
+    assert re.search(
+        r'name="no_mark_0"[\s\S]{0,200}?checked',
+        second_response.text,
+    )
+    assert routes.railway_store.get_settings(
+        first_railway_id,
+        session_id,
+    )["legend_settings"]["show_legend"] is True
+    assert routes._display_config_from_settings(
+        routes.railway_store.get_settings(first_railway_id, session_id)
+    ).header_font_name == "Upload Header"
+
+
+def test_session_cookie_secure_environment_setting(monkeypatch) -> None:
+    monkeypatch.delenv("OUDIAEXCEL_COOKIE_SECURE", raising=False)
+    default_response = routes._set_session_cookie(
+        routes.HTMLResponse(""),
+        "cookie-session",
+        True,
+    )
+    default_cookie = default_response.headers["set-cookie"].lower()
+    assert "; secure" not in default_cookie
+    assert "httponly" in default_cookie
+    assert "samesite=lax" in default_cookie
+    assert "max-age=2592000" in default_cookie
+
+    for value, expected_secure in (
+        ("true", True),
+        ("TRUE", True),
+        ("false", False),
+        ("FaLsE", False),
+    ):
+        monkeypatch.setenv("OUDIAEXCEL_COOKIE_SECURE", value)
+        response = routes._set_session_cookie(
+            routes.HTMLResponse(""),
+            "cookie-session",
+            True,
+        )
+        cookie = response.headers["set-cookie"].lower()
+        assert ("; secure" in cookie) is expected_secure
+        assert "httponly" in cookie
+        assert "samesite=lax" in cookie
+        assert "max-age=2592000" in cookie
+
+
+@pytest.mark.parametrize("value", ("", "yes", "1", "invalid"))
+def test_invalid_session_cookie_secure_setting_fails_clearly(
+    monkeypatch,
+    value: str,
+) -> None:
+    monkeypatch.setenv("OUDIAEXCEL_COOKIE_SECURE", value)
+
+    with pytest.raises(ValueError, match="OUDIAEXCEL_COOKIE_SECURE"):
+        routes._set_session_cookie(
+            routes.HTMLResponse(""),
+            "cookie-session",
+            True,
+        )
 
 ```
 
