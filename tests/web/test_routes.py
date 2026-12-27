@@ -4,6 +4,7 @@ from dataclasses import fields
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
+from urllib.parse import quote
 from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
@@ -12,6 +13,7 @@ from starlette.requests import Request
 from openpyxl import load_workbook
 import pytest
 
+from src.application.preset_settings import load_presets_json
 from src.application.station_timetable import generate_station_timetable
 from src.models.railway import Railway
 from src.models.station import Station
@@ -3401,3 +3403,96 @@ def test_preview_receives_common_up_fill(parsed_railway, monkeypatch) -> None:
     assert 'data-common-fill="#112233"' in response.text
     assert 'data-common-fill="#445566"' in response.text
     assert 'value="#FAFAFA" data-default-fill="#FAFAFA"' in response.text
+
+
+def _preset_form(railway_id: str) -> dict[str, str]:
+    return {
+        "railway_id": railway_id,
+        "preset_name": "テスト/デザイン",
+        "title_font_name": "Unsaved Font",
+        "title_fill": "#112233",
+        "striped_train_fill": "minute",
+        "train_column_width": "9.5",
+        "alias_0": "略称",
+        "train_type_color_0": "#ABCDEF",
+    }
+
+
+def test_download_preset_uses_form_values_without_saving(
+    parsed_railway,
+) -> None:
+    railway_id = _register_railway(parsed_railway, "preset-download")
+    client = _test_client()
+    client.post(
+        "/settings",
+        data={"railway_id": railway_id, "title_font_name": "Saved Font"},
+    )
+    before = routes._load_railway_settings(railway_id, "test-session")
+
+    response = client.post("/presets/download", data=_preset_form(railway_id))
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/json")
+    assert quote("テスト_デザイン.json") in response.headers[
+        "content-disposition"
+    ]
+    assert routes._load_railway_settings(railway_id, "test-session") == before
+
+    (preset,) = load_presets_json(response.content)
+    assert preset.name == "テスト/デザイン"
+    assert preset.base_preset_id is None
+    assert preset.config.title_font_name == "Unsaved Font"
+    # 有効チェックがないので、色を送っても未指定になる
+    assert preset.config.title_fill is None
+    assert preset.config.striped_train_fill == "minute"
+    assert preset.config.train_column_width == 9.5
+    assert "略称" not in response.text
+    assert "train_type_colors" not in response.text
+    assert "ABCDEF" not in response.text
+
+
+def test_download_preset_matches_saved_settings(parsed_railway) -> None:
+    railway_id = _register_railway(parsed_railway, "preset-parity")
+    client = _test_client()
+    form = _preset_form(railway_id)
+    downloaded = client.post("/presets/download", data=form)
+    client.post("/settings", data=form)
+    saved = routes._display_config_from_settings(
+        routes._load_railway_settings(railway_id, "test-session")
+    )
+
+    (preset,) = load_presets_json(downloaded.content)
+
+    excluded = {
+        "train_type_colors",
+        "train_type_fills",
+        "train_type_visible",
+        "train_type_column_visible",
+        "train_type_minute_highlight_enabled",
+        "train_type_minute_highlight_fills",
+    }
+    for field in fields(TimetableDisplayConfig):
+        if field.name not in excluded:
+            assert getattr(preset.config, field.name) == getattr(
+                saved, field.name
+            ), field.name
+
+
+@pytest.mark.parametrize(
+    ("session_id", "name"),
+    [("test-session", "  "), ("another-session", "name")],
+)
+def test_download_preset_rejects_invalid_request(
+    parsed_railway,
+    session_id: str,
+    name: str,
+) -> None:
+    railway_id = _register_railway(parsed_railway, "preset-rejected")
+
+    response = _test_client(session_id).post(
+        "/presets/download",
+        data={"railway_id": railway_id, "preset_name": name},
+    )
+
+    assert "content-disposition" not in response.headers
+    assert response.headers["content-type"].startswith("text/html")

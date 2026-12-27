@@ -1345,6 +1345,47 @@
                         </details>
                         </div>
                     </form>
+
+                    <div class="preset-download">
+                        <label for="preset_name">プリセット名</label>
+                        <input
+                            type="text"
+                            id="preset_name"
+                            name="preset_name"
+                            form="settings-form"
+                            maxlength="100"
+                        >
+                        <button
+                            type="submit"
+                            id="download_preset"
+                            form="settings-form"
+                            formaction="/presets/download"
+                        >プリセットをダウンロード</button>
+                        <p id="preset_name_message" role="alert" hidden>プリセット名を入力してください。</p>
+                    </div>
+                    <script>
+                        (() => {
+                            const name = document.getElementById("preset_name");
+                            const button = document.getElementById("download_preset");
+                            const message = document.getElementById("preset_name_message");
+                            // Enterで「設定を保存」が実行されないようにする
+                            name.addEventListener("keydown", (event) => {
+                                if (event.key === "Enter") {
+                                    event.preventDefault();
+                                }
+                            });
+                            name.addEventListener("input", () => {
+                                message.hidden = true;
+                            });
+                            button.addEventListener("click", (event) => {
+                                if (!name.value.trim()) {
+                                    event.preventDefault();
+                                    message.hidden = false;
+                                    name.focus();
+                                }
+                            });
+                        })();
+                    </script>
                 </section>
                 {% endif %}
             </aside>

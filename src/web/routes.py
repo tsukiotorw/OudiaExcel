@@ -8,6 +8,7 @@ from dataclasses import asdict, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -16,6 +17,7 @@ from starlette.background import BackgroundTask
 
 from src.application.excel_export import export_station_timetable
 from src.application.oud2_loader import load_oud2
+from src.application.preset_settings import Preset, presets_to_json
 from src.application.station_timetable import generate_station_timetable
 from src.models.railway import Railway
 from src.models.station import Station
@@ -1988,27 +1990,12 @@ async def select_station(
     return _set_session_cookie(response, session_id, is_new_session)
 
 
-@router.post("/settings", response_class=HTMLResponse)
-async def save_settings(
-    request: Request,
-    railway_id: str = Form(...),
-    station_index: str = Form(""),
-):
-    session_id, is_new_session = _get_session_id(request)
-
-    stored_railway = railway_store.get(railway_id, session_id)
-    if stored_railway is None:
-        response = _render_page(
-            request,
-            session_id=session_id,
-            railway_id=railway_id,
-        )
-        return _set_session_cookie(response, session_id, is_new_session)
-
-    railway, _ = stored_railway
-    form_data = await request.form()
-    active_tab = _normalize_active_tab(form_data.get("active_tab"))
-
+def _build_settings_from_form(
+    form_data,
+    railway: Railway,
+    existing_settings: dict,
+) -> dict:
+    """フォーム値と既存設定から、保存する設定を組み立てる（保存はしない）。"""
     station_aliases: dict[str, str] = {}
     station_no_mark: dict[str, bool] = {}
 
@@ -2029,9 +2016,10 @@ async def save_settings(
         if no_mark:
             station_no_mark[station.name] = True
 
-    # 既存の表示設定を読み込む
-    existing_settings = _load_railway_settings(railway_id, session_id) or {}
-    display_settings = existing_settings.get("display_settings", {})
+    # 引数の既存設定は変更しない
+    display_settings = deepcopy(
+        existing_settings.get("display_settings", {})
+    )
 
     if not isinstance(display_settings, dict):
         display_settings = {}
@@ -2811,16 +2799,53 @@ async def save_settings(
         for index, color in train_type_minute_highlight_fills.items()
     }
 
+    return {
+        "station_aliases": station_aliases,
+        "station_no_mark": station_no_mark,
+        "train_type_colors": train_type_colors,
+        "train_type_fills": train_type_fills,
+        "legend_settings": legend_settings,
+        "display_settings": display_settings,
+    }
+
+
+def _preset_filename(name: str) -> str:
+    """プリセット名を、ダウンロード用のファイル名にする。"""
+    safe_name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", name).strip(" .")
+    return f"{safe_name or 'preset'}.json"
+
+
+@router.post("/settings", response_class=HTMLResponse)
+async def save_settings(
+    request: Request,
+    railway_id: str = Form(...),
+    station_index: str = Form(""),
+):
+    session_id, is_new_session = _get_session_id(request)
+
+    stored_railway = railway_store.get(railway_id, session_id)
+    if stored_railway is None:
+        response = _render_page(
+            request,
+            session_id=session_id,
+            railway_id=railway_id,
+        )
+        return _set_session_cookie(response, session_id, is_new_session)
+
+    railway, _ = stored_railway
+    form_data = await request.form()
+    active_tab = _normalize_active_tab(form_data.get("active_tab"))
+
+    settings = _build_settings_from_form(
+        form_data,
+        railway,
+        _load_railway_settings(railway_id, session_id) or {},
+    )
 
     saved = _save_railway_settings(
         railway_id=railway_id,
         session_id=session_id,
-        station_aliases=station_aliases,
-        station_no_mark=station_no_mark,
-        train_type_colors=train_type_colors,
-        train_type_fills=train_type_fills,
-        legend_settings=legend_settings,
-        display_settings=display_settings,
+        **settings,
     )
     if not saved:
         response = _render_page(
@@ -2846,6 +2871,63 @@ async def save_settings(
         active_tab=active_tab,
     )
 
+    return _set_session_cookie(response, session_id, is_new_session)
+
+
+@router.post("/presets/download")
+async def download_preset(
+    request: Request,
+    railway_id: str = Form(...),
+    preset_name: str = Form(""),
+):
+    """画面の入力値を、保存せずにプリセットJSONとして返す。"""
+    session_id, is_new_session = _get_session_id(request)
+
+    def error_page(error: str | None = None):
+        response = _render_page(
+            request,
+            session_id=session_id,
+            railway_id=railway_id,
+            error=error,
+        )
+        return _set_session_cookie(response, session_id, is_new_session)
+
+    stored_railway = railway_store.get(railway_id, session_id)
+    if stored_railway is None:
+        return error_page()
+
+    name = preset_name.strip()
+    if not name:
+        return error_page("プリセット名を入力してください。")
+
+    railway, _ = stored_railway
+    settings = _build_settings_from_form(
+        await request.form(),
+        railway,
+        _load_railway_settings(railway_id, session_id) or {},
+    )
+    preset = Preset(
+        id=secrets.token_hex(8),
+        name=name,
+        base_preset_id=None,
+        config=_display_config_from_settings(settings),
+    )
+
+    try:
+        content = presets_to_json([preset])
+    except ValueError:
+        return error_page("プリセットに使用できない文字や値が含まれています。")
+
+    response = Response(
+        content=content,
+        media_type="application/json",
+        headers={
+            "Content-Disposition": (
+                'attachment; filename="preset.json"; '
+                f"filename*=UTF-8''{quote(_preset_filename(name), safe='')}"
+            )
+        },
+    )
     return _set_session_cookie(response, session_id, is_new_session)
 
 

@@ -1,0 +1,361 @@
+diff --git a/src/web/routes.py b/src/web/routes.py
+index 2d3fa7f..ce8ffcc 100644
+--- a/src/web/routes.py
++++ b/src/web/routes.py
+@@ -8,6 +8,7 @@ from dataclasses import asdict, replace
+ from decimal import Decimal, InvalidOperation
+ from pathlib import Path
+ from tempfile import NamedTemporaryFile
++from urllib.parse import quote
+ 
+ from fastapi import APIRouter, File, Form, Request, UploadFile
+ from fastapi.responses import FileResponse, HTMLResponse, Response
+@@ -16,6 +17,7 @@ from starlette.background import BackgroundTask
+ 
+ from src.application.excel_export import export_station_timetable
+ from src.application.oud2_loader import load_oud2
++from src.application.preset_settings import Preset, presets_to_json
+ from src.application.station_timetable import generate_station_timetable
+ from src.models.railway import Railway
+ from src.models.station import Station
+@@ -1988,27 +1990,12 @@ async def select_station(
+     return _set_session_cookie(response, session_id, is_new_session)
+ 
+ 
+-@router.post("/settings", response_class=HTMLResponse)
+-async def save_settings(
+-    request: Request,
+-    railway_id: str = Form(...),
+-    station_index: str = Form(""),
+-):
+-    session_id, is_new_session = _get_session_id(request)
+-
+-    stored_railway = railway_store.get(railway_id, session_id)
+-    if stored_railway is None:
+-        response = _render_page(
+-            request,
+-            session_id=session_id,
+-            railway_id=railway_id,
+-        )
+-        return _set_session_cookie(response, session_id, is_new_session)
+-
+-    railway, _ = stored_railway
+-    form_data = await request.form()
+-    active_tab = _normalize_active_tab(form_data.get("active_tab"))
+-
++def _build_settings_from_form(
++    form_data,
++    railway: Railway,
++    existing_settings: dict,
++) -> dict:
++    """フォーム値と既存設定から、保存する設定を組み立てる（保存はしない）。"""
+     station_aliases: dict[str, str] = {}
+     station_no_mark: dict[str, bool] = {}
+ 
+@@ -2029,9 +2016,10 @@ async def save_settings(
+         if no_mark:
+             station_no_mark[station.name] = True
+ 
+-    # 既存の表示設定を読み込む
+-    existing_settings = _load_railway_settings(railway_id, session_id) or {}
+-    display_settings = existing_settings.get("display_settings", {})
++    # 引数の既存設定は変更しない
++    display_settings = deepcopy(
++        existing_settings.get("display_settings", {})
++    )
+ 
+     if not isinstance(display_settings, dict):
+         display_settings = {}
+@@ -2811,16 +2799,53 @@ async def save_settings(
+         for index, color in train_type_minute_highlight_fills.items()
+     }
+ 
++    return {
++        "station_aliases": station_aliases,
++        "station_no_mark": station_no_mark,
++        "train_type_colors": train_type_colors,
++        "train_type_fills": train_type_fills,
++        "legend_settings": legend_settings,
++        "display_settings": display_settings,
++    }
++
++
++def _preset_filename(name: str) -> str:
++    """プリセット名を、ダウンロード用のファイル名にする。"""
++    safe_name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", name).strip(" .")
++    return f"{safe_name or 'preset'}.json"
++
++
++@router.post("/settings", response_class=HTMLResponse)
++async def save_settings(
++    request: Request,
++    railway_id: str = Form(...),
++    station_index: str = Form(""),
++):
++    session_id, is_new_session = _get_session_id(request)
++
++    stored_railway = railway_store.get(railway_id, session_id)
++    if stored_railway is None:
++        response = _render_page(
++            request,
++            session_id=session_id,
++            railway_id=railway_id,
++        )
++        return _set_session_cookie(response, session_id, is_new_session)
++
++    railway, _ = stored_railway
++    form_data = await request.form()
++    active_tab = _normalize_active_tab(form_data.get("active_tab"))
++
++    settings = _build_settings_from_form(
++        form_data,
++        railway,
++        _load_railway_settings(railway_id, session_id) or {},
++    )
+ 
+     saved = _save_railway_settings(
+         railway_id=railway_id,
+         session_id=session_id,
+-        station_aliases=station_aliases,
+-        station_no_mark=station_no_mark,
+-        train_type_colors=train_type_colors,
+-        train_type_fills=train_type_fills,
+-        legend_settings=legend_settings,
+-        display_settings=display_settings,
++        **settings,
+     )
+     if not saved:
+         response = _render_page(
+@@ -2849,6 +2874,63 @@ async def save_settings(
+     return _set_session_cookie(response, session_id, is_new_session)
+ 
+ 
++@router.post("/presets/download")
++async def download_preset(
++    request: Request,
++    railway_id: str = Form(...),
++    preset_name: str = Form(""),
++):
++    """画面の入力値を、保存せずにプリセットJSONとして返す。"""
++    session_id, is_new_session = _get_session_id(request)
++
++    def error_page(error: str | None = None):
++        response = _render_page(
++            request,
++            session_id=session_id,
++            railway_id=railway_id,
++            error=error,
++        )
++        return _set_session_cookie(response, session_id, is_new_session)
++
++    stored_railway = railway_store.get(railway_id, session_id)
++    if stored_railway is None:
++        return error_page()
++
++    name = preset_name.strip()
++    if not name:
++        return error_page("プリセット名を入力してください。")
++
++    railway, _ = stored_railway
++    settings = _build_settings_from_form(
++        await request.form(),
++        railway,
++        _load_railway_settings(railway_id, session_id) or {},
++    )
++    preset = Preset(
++        id=secrets.token_hex(8),
++        name=name,
++        base_preset_id=None,
++        config=_display_config_from_settings(settings),
++    )
++
++    try:
++        content = presets_to_json([preset])
++    except ValueError:
++        return error_page("プリセットに使用できない文字や値が含まれています。")
++
++    response = Response(
++        content=content,
++        media_type="application/json",
++        headers={
++            "Content-Disposition": (
++                'attachment; filename="preset.json"; '
++                f"filename*=UTF-8''{quote(_preset_filename(name), safe='')}"
++            )
++        },
++    )
++    return _set_session_cookie(response, session_id, is_new_session)
++
++
+ @router.post("/export/excel")
+ async def export_excel(
+     request: Request,
+diff --git a/src/web/templates/index.html b/src/web/templates/index.html
+index 0ee9eac..56d4081 100644
+--- a/src/web/templates/index.html
++++ b/src/web/templates/index.html
+@@ -1345,6 +1345,47 @@
+                         </details>
+                         </div>
+                     </form>
++
++                    <div class="preset-download">
++                        <label for="preset_name">プリセット名</label>
++                        <input
++                            type="text"
++                            id="preset_name"
++                            name="preset_name"
++                            form="settings-form"
++                            maxlength="100"
++                        >
++                        <button
++                            type="submit"
++                            id="download_preset"
++                            form="settings-form"
++                            formaction="/presets/download"
++                        >プリセットをダウンロード</button>
++                        <p id="preset_name_message" role="alert" hidden>プリセット名を入力してください。</p>
++                    </div>
++                    <script>
++                        (() => {
++                            const name = document.getElementById("preset_name");
++                            const button = document.getElementById("download_preset");
++                            const message = document.getElementById("preset_name_message");
++                            // Enterで「設定を保存」が実行されないようにする
++                            name.addEventListener("keydown", (event) => {
++                                if (event.key === "Enter") {
++                                    event.preventDefault();
++                                }
++                            });
++                            name.addEventListener("input", () => {
++                                message.hidden = true;
++                            });
++                            button.addEventListener("click", (event) => {
++                                if (!name.value.trim()) {
++                                    event.preventDefault();
++                                    message.hidden = false;
++                                    name.focus();
++                                }
++                            });
++                        })();
++                    </script>
+                 </section>
+                 {% endif %}
+             </aside>
+diff --git a/tests/web/test_routes.py b/tests/web/test_routes.py
+index 1dabe0b..aac5d34 100644
+--- a/tests/web/test_routes.py
++++ b/tests/web/test_routes.py
+@@ -4,6 +4,7 @@ from dataclasses import fields
+ from datetime import datetime, timedelta, timezone
+ from io import BytesIO
+ from pathlib import Path
++from urllib.parse import quote
+ from zipfile import ZipFile
+ 
+ from fastapi.testclient import TestClient
+@@ -12,6 +13,7 @@ from starlette.requests import Request
+ from openpyxl import load_workbook
+ import pytest
+ 
++from src.application.preset_settings import load_presets_json
+ from src.application.station_timetable import generate_station_timetable
+ from src.models.railway import Railway
+ from src.models.station import Station
+@@ -3401,3 +3403,96 @@ def test_preview_receives_common_up_fill(parsed_railway, monkeypatch) -> None:
+     assert 'data-common-fill="#112233"' in response.text
+     assert 'data-common-fill="#445566"' in response.text
+     assert 'value="#FAFAFA" data-default-fill="#FAFAFA"' in response.text
++
++
++def _preset_form(railway_id: str) -> dict[str, str]:
++    return {
++        "railway_id": railway_id,
++        "preset_name": "テスト/デザイン",
++        "title_font_name": "Unsaved Font",
++        "title_fill": "#112233",
++        "striped_train_fill": "minute",
++        "train_column_width": "9.5",
++        "alias_0": "略称",
++        "train_type_color_0": "#ABCDEF",
++    }
++
++
++def test_download_preset_uses_form_values_without_saving(
++    parsed_railway,
++) -> None:
++    railway_id = _register_railway(parsed_railway, "preset-download")
++    client = _test_client()
++    client.post(
++        "/settings",
++        data={"railway_id": railway_id, "title_font_name": "Saved Font"},
++    )
++    before = routes._load_railway_settings(railway_id, "test-session")
++
++    response = client.post("/presets/download", data=_preset_form(railway_id))
++
++    assert response.status_code == 200
++    assert response.headers["content-type"].startswith("application/json")
++    assert quote("テスト_デザイン.json") in response.headers[
++        "content-disposition"
++    ]
++    assert routes._load_railway_settings(railway_id, "test-session") == before
++
++    (preset,) = load_presets_json(response.content)
++    assert preset.name == "テスト/デザイン"
++    assert preset.base_preset_id is None
++    assert preset.config.title_font_name == "Unsaved Font"
++    # 有効チェックがないので、色を送っても未指定になる
++    assert preset.config.title_fill is None
++    assert preset.config.striped_train_fill == "minute"
++    assert preset.config.train_column_width == 9.5
++    assert "略称" not in response.text
++    assert "train_type_colors" not in response.text
++    assert "ABCDEF" not in response.text
++
++
++def test_download_preset_matches_saved_settings(parsed_railway) -> None:
++    railway_id = _register_railway(parsed_railway, "preset-parity")
++    client = _test_client()
++    form = _preset_form(railway_id)
++    downloaded = client.post("/presets/download", data=form)
++    client.post("/settings", data=form)
++    saved = routes._display_config_from_settings(
++        routes._load_railway_settings(railway_id, "test-session")
++    )
++
++    (preset,) = load_presets_json(downloaded.content)
++
++    excluded = {
++        "train_type_colors",
++        "train_type_fills",
++        "train_type_visible",
++        "train_type_column_visible",
++        "train_type_minute_highlight_enabled",
++        "train_type_minute_highlight_fills",
++    }
++    for field in fields(TimetableDisplayConfig):
++        if field.name not in excluded:
++            assert getattr(preset.config, field.name) == getattr(
++                saved, field.name
++            ), field.name
++
++
++@pytest.mark.parametrize(
++    ("session_id", "name"),
++    [("test-session", "  "), ("another-session", "name")],
++)
++def test_download_preset_rejects_invalid_request(
++    parsed_railway,
++    session_id: str,
++    name: str,
++) -> None:
++    railway_id = _register_railway(parsed_railway, "preset-rejected")
++
++    response = _test_client(session_id).post(
++        "/presets/download",
++        data={"railway_id": railway_id, "preset_name": name},
++    )
++
++    assert "content-disposition" not in response.headers
++    assert response.headers["content-type"].startswith("text/html")
