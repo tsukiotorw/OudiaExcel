@@ -12,7 +12,10 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from src.application.preset_validation import validate_config_field
+from src.application.preset_validation import (
+    has_unsafe_character,
+    validate_config_field,
+)
 from src.application.station_alias_settings import (
     _display_config_from_dict,
 )
@@ -62,6 +65,10 @@ def _invalid_data(path: str) -> ValueError:
     return ValueError(f"プリセットデータの形式が正しくありません: {path}")
 
 
+def _has_surrogate(value: str) -> bool:
+    return any("\ud800" <= char <= "\udfff" for char in value)
+
+
 def _validate_extra_config_value(value: object, path: str) -> None:
     stack: list[tuple[object, int, bool]] = [(value, 0, False)]
     active_containers: set[int] = set()
@@ -72,7 +79,11 @@ def _validate_extra_config_value(value: object, path: str) -> None:
             active_containers.remove(id(current))
             continue
 
-        if current is None or type(current) in (str, bool, int):
+        if type(current) is str:
+            if _has_surrogate(current):
+                raise _invalid_data(path)
+            continue
+        if current is None or type(current) in (bool, int):
             continue
         if type(current) is float:
             if not math.isfinite(current):
@@ -95,7 +106,10 @@ def _validate_extra_config_value(value: object, path: str) -> None:
             continue
 
         if type(current) is dict:
-            if any(type(key) is not str for key in current):
+            if any(
+                type(key) is not str or _has_surrogate(key)
+                for key in current
+            ):
                 raise _invalid_data(path)
 
             container_id = id(current)
@@ -179,6 +193,13 @@ def _validated_preset(
         raise _invalid_data("preset.base_preset_id")
     if not isinstance(value["config"], dict):
         raise _invalid_data("preset.config")
+    for field_name, text in (
+        ("preset.id", preset_id),
+        ("preset.name", name),
+        ("preset.base_preset_id", base_preset_id),
+    ):
+        if text is not None and has_unsafe_character(text):
+            raise _invalid_data(field_name)
 
     config_field_names = {
         item.name for item in fields(TimetableDisplayConfig)
@@ -195,6 +216,8 @@ def _validated_preset(
         if name not in config_field_names
     }
     for extra_name, extra_value in extra_config.items():
+        if _has_surrogate(extra_name):
+            raise _invalid_data("preset.config のキー")
         _validate_extra_config_value(extra_value, f"config.{extra_name}")
 
     config = _validated_display_config(known_config)

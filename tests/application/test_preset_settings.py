@@ -1626,3 +1626,27 @@ def test_save_preserves_existing_preset_file_permissions(
 
     assert stat.S_IMODE(path.stat().st_mode) == 0o640
     assert load_presets(oud2_path)[0].id == "second"
+
+
+@pytest.mark.parametrize(
+    ("target", "value"),
+    [
+        ("name", "a\ud800"),
+        ("up_header_text", "a\u0001"),
+        ("title_font_name", "\ud800"),
+        ("unknown_item", "\ud800"),
+    ],
+)
+def test_load_presets_json_rejects_unsafe_characters(
+    target: str,
+    value: str,
+) -> None:
+    preset = {"id": "a", "name": "a", "base_preset_id": None, "config": {}}
+    if target == "name":
+        preset["name"] = value
+    else:
+        preset["config"][target] = value
+    data = json.dumps({"version": 2, "presets": [preset]})
+
+    with pytest.raises(ValueError):
+        preset_settings.load_presets_json(data)

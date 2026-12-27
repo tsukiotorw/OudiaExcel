@@ -3355,3 +3355,49 @@ def test_invalid_session_cookie_secure_setting_fails_clearly(
             "cookie-session",
             True,
         )
+
+
+def test_display_settings_from_config_rounds_to_web_input_steps() -> None:
+    config = TimetableDisplayConfig(
+        train_column_width=7.3,
+        train_upper_row_height=18.2,
+        train_lower_row_height=20.3,
+        legend_row_height=24.25,
+    )
+
+    restored = routes._display_config_from_settings(
+        routes._display_settings_from_config(config, {})
+    )
+
+    assert restored.train_column_width == 7.5
+    assert restored.train_upper_row_height == 18.0
+    assert restored.train_lower_row_height == 20.5
+    assert restored.legend_row_height == 24.2
+
+
+def test_preview_receives_common_up_fill(parsed_railway, monkeypatch) -> None:
+    railway_id = _register_railway(parsed_railway, "common-up-fill")
+    settings = routes._display_settings_from_config(
+        TimetableDisplayConfig(
+            timetable_fill="112233",
+            timetable_alt_fill="445566",
+        ),
+        {},
+    )
+    monkeypatch.setattr(
+        routes,
+        "_load_railway_settings",
+        lambda *_args: settings,
+    )
+
+    response = _test_client().post(
+        "/station",
+        data={
+            "railway_id": railway_id,
+            "station_index": str(parsed_railway.stations[0].index),
+        },
+    )
+
+    assert 'data-common-fill="#112233"' in response.text
+    assert 'data-common-fill="#445566"' in response.text
+    assert 'value="#FAFAFA" data-default-fill="#FAFAFA"' in response.text

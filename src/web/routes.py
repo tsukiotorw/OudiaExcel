@@ -1045,6 +1045,10 @@ def _display_settings_from_config(
         else None
     )
 
+    # Web入力欄の刻みに合わせる（合わない値は保存時に失われるため）。
+    def to_half(value: float) -> float:
+        return round(value * 2) / 2
+
     update_section(
         "title",
         {
@@ -1094,12 +1098,12 @@ def _display_settings_from_config(
     update_section(
         "train",
         {
-            "train_column_width": config.train_column_width,
+            "train_column_width": to_half(config.train_column_width),
             "destination_position": config.destination_position,
             "train_type_position": config.train_type_position,
             "metadata_order": config.metadata_order,
-            "train_upper_row_height": config.train_upper_row_height,
-            "train_lower_row_height": config.train_lower_row_height,
+            "train_upper_row_height": to_half(config.train_upper_row_height),
+            "train_lower_row_height": to_half(config.train_lower_row_height),
             "metadata_font_name": config.metadata_font_name,
             "metadata_font_size": config.metadata_font_size,
             "minute_font_name": config.minute_font_name,
@@ -1140,7 +1144,7 @@ def _display_settings_from_config(
             "font_size": config.legend_font_size,
             "fill": config.legend_fill,
             "font_color": config.legend_font_color,
-            "row_height": config.legend_row_height,
+            "row_height": round(config.legend_row_height, 1),
             "show_destination_legend": config.show_destination_legend,
             "show_up_destination_legend": config.show_up_destination_legend,
             "show_down_destination_legend": config.show_down_destination_legend,
@@ -1853,6 +1857,8 @@ def _render_page(
             "train_type_minute_highlight_fills":
                 train_type_minute_highlight_fills,
             "timetable_display_settings": timetable_display_settings,
+            "timetable_common_fill": display_config.timetable_fill,
+            "timetable_common_alt_fill": display_config.timetable_alt_fill,
             "show_legend": show_legend,
             "show_train_type_legend": show_train_type_legend,
             "display_settings": display_settings,

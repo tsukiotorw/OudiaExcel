@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import types
+import unicodedata
 from collections.abc import Collection, Mapping
 from dataclasses import asdict, dataclass, fields, is_dataclass
 from types import MappingProxyType
@@ -406,10 +407,21 @@ def _matches_declared_type(value: object, expected_type: Any) -> bool:
     return False
 
 
+def has_unsafe_character(value: str) -> bool:
+    """制御文字、サロゲート、XMLで使えない文字を含むかを返す。"""
+    return any(
+        unicodedata.category(char) in ("Cc", "Cs") or char in "\ufffe\uffff"
+        for char in value
+    )
+
+
 def validate_config_field(
     field_name: str,
     value: object,
 ) -> object:
+    if isinstance(value, str) and has_unsafe_character(value):
+        raise _invalid(field_name, "使用できない文字が含まれています")
+
     rule = CONFIG_FIELD_RULES.get(field_name)
     if rule is not None:
         if rule.kind == "color":
