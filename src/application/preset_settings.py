@@ -38,8 +38,8 @@ _TRAIN_TYPE_CONFIG_FIELDS = {
     "train_type_minute_highlight_enabled",
     "train_type_minute_highlight_fills",
 }
-# Keep a margin below the standard JSON encoder/decoder's recursion limit.
-_MAX_EXTRA_CONFIG_DEPTH = 2500
+_MAX_PRESET_JSON_BYTES = 1024 * 1024
+_MAX_PRESET_JSON_DEPTH = 20
 
 
 @dataclass
@@ -83,7 +83,7 @@ def _validate_extra_config_value(value: object, path: str) -> None:
             container_id = id(current)
             if container_id in active_containers:
                 raise _invalid_data(path)
-            if depth >= _MAX_EXTRA_CONFIG_DEPTH:
+            if depth >= _MAX_PRESET_JSON_DEPTH:
                 raise _invalid_data(path)
 
             active_containers.add(container_id)
@@ -101,7 +101,7 @@ def _validate_extra_config_value(value: object, path: str) -> None:
             container_id = id(current)
             if container_id in active_containers:
                 raise _invalid_data(path)
-            if depth >= _MAX_EXTRA_CONFIG_DEPTH:
+            if depth >= _MAX_PRESET_JSON_DEPTH:
                 raise _invalid_data(path)
 
             active_containers.add(container_id)
@@ -194,6 +194,8 @@ def _validated_preset(
         for name, item in config_data.items()
         if name not in config_field_names
     }
+    for extra_name, extra_value in extra_config.items():
+        _validate_extra_config_value(extra_value, f"config.{extra_name}")
 
     config = _validated_display_config(known_config)
     seen_ids.add(preset_id)
@@ -214,12 +216,91 @@ def _reject_json_constant(value: str) -> None:
 
 def _read_document(path: Path) -> Any:
     try:
+        if path.stat().st_size > _MAX_PRESET_JSON_BYTES:
+            raise ValueError("プリセットJSONは1MiB以下にしてください")
         with path.open("r", encoding="utf-8") as file:
             return json.load(file, parse_constant=_reject_json_constant)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+    except (
+        OSError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        ValueError,
+        RecursionError,
+    ) as exc:
         raise ValueError(
             f"プリセットファイルを読み込めません: {path}"
         ) from exc
+
+
+def _check_json_depth(value: object) -> None:
+    stack = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > _MAX_PRESET_JSON_DEPTH:
+            raise _invalid_data("JSONのネストが深すぎます")
+        if type(current) is dict:
+            stack.extend((item, depth + 1) for item in current.values())
+        elif type(current) is list:
+            stack.extend((item, depth + 1) for item in current)
+
+
+def load_presets_json(data: str | bytes) -> list[Preset]:
+    """JSON文字列またはバイト列からv2プリセットを検証して読み込む。"""
+    if isinstance(data, bytes):
+        if len(data) > _MAX_PRESET_JSON_BYTES:
+            raise ValueError("プリセットJSONは1MiB以下にしてください")
+        try:
+            data = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise _invalid_data("JSON文字コード") from exc
+    elif not isinstance(data, str):
+        raise _invalid_data("JSON")
+    try:
+        encoded_data = data.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise _invalid_data("JSON文字コード") from exc
+
+    if len(encoded_data) > _MAX_PRESET_JSON_BYTES:
+        raise ValueError("プリセットJSONは1MiB以下にしてください")
+    try:
+        document = json.loads(data, parse_constant=_reject_json_constant)
+        _check_json_depth(document)
+        return _validated_document(document)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise _invalid_data("JSON") from exc
+
+
+def _validated_document(document: Any) -> list[Preset]:
+    if type(document) is not dict or set(document) != {"version", "presets"}:
+        raise _invalid_data("ファイル")
+    if type(document["version"]) is not int or document["version"] != _FILE_VERSION:
+        raise ValueError("未対応のプリセットファイルバージョンです")
+    entries = document["presets"]
+    if type(entries) is not list:
+        raise _invalid_data("presets")
+    seen_ids: set[str] = set()
+    seen_names: set[str] = set()
+    return [_validated_preset(entry, seen_ids, seen_names) for entry in entries]
+
+
+def presets_to_json(presets: list[Preset]) -> str:
+    """v2プリセットをUTF-8 JSON文字列にシリアライズする。"""
+    document = {
+        "version": _FILE_VERSION,
+        "presets": _serialize_presets(presets),
+    }
+
+    _check_json_depth(document)
+
+    result = json.dumps(
+        document,
+        ensure_ascii=False,
+        indent=2,
+        allow_nan=False,
+    )
+    if len(result.encode("utf-8")) > _MAX_PRESET_JSON_BYTES:
+        raise ValueError("プリセットJSONは1MiB以下にしてください")
+    return result + "\n"
 
 
 def _load_presets_file(path: Path) -> list[Preset]:
@@ -227,33 +308,8 @@ def _load_presets_file(path: Path) -> list[Preset]:
         return []
 
     document = _read_document(path)
-    if type(document) is not dict:
-        raise _invalid_data("ファイル")
-
-    if "version" not in document:
-        raise _invalid_data("version")
-    if type(document["version"]) is not int:
-        raise _invalid_data("version")
-    if document["version"] != _FILE_VERSION:
-        raise ValueError(
-            f"未対応のプリセットファイルバージョンです: "
-            f"{document['version']}"
-        )
-
-    if set(document) != {"version", "presets"}:
-        raise _invalid_data("ファイル")
-
-    entries = document["presets"]
-    if type(entries) is not list:
-        raise _invalid_data("presets")
-
-    seen_ids: set[str] = set()
-    seen_names: set[str] = set()
-
-    return [
-        _validated_preset(entry, seen_ids, seen_names)
-        for entry in entries
-    ]
+    _check_json_depth(document)
+    return _validated_document(document)
 
 
 def load_presets(oud2_path: Path) -> list[Preset]:

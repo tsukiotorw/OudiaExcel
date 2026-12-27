@@ -480,6 +480,162 @@ def test_empty_web_settings_match_model_defaults() -> None:
         )
 
 
+def test_display_config_settings_round_trip_preserves_all_attributes() -> None:
+    config = TimetableDisplayConfig(
+        train_type_colors={2: "A1B2C3"},
+        train_type_fills={2: "D4E5F6"},
+        train_type_visible={2: False},
+        train_type_minute_highlight_enabled={2: True},
+        train_type_minute_highlight_fills={2: "112233"},
+        train_type_column_visible={2: False},
+        title_fill="123456",
+        title_font_color="654321",
+        title_font_name="Title Font",
+        title_font_size=16,
+        up_header_text="Inbound",
+        down_header_text="Outbound",
+        header_fill="ABCDEF",
+        up_header_fill="AABBCC",
+        down_header_fill="DDEEFF",
+        header_font_color="010203",
+        header_font_name="Header Font",
+        header_font_size=13,
+        timetable_fill="102030",
+        timetable_alt_fill="405060",
+        timetable_border_color="708090",
+        timetable_border_width="double",
+        up_timetable_fill="112233",
+        up_timetable_alt_fill="223344",
+        down_timetable_fill="334455",
+        down_timetable_alt_fill="445566",
+        hour_column_mode="center",
+        train_column_width=9.5,
+        train_upper_row_height=15.5,
+        train_lower_row_height=22.5,
+        train_fill="ABC123",
+        show_legend=False,
+        show_train_type_legend=False,
+        show_up_destination_legend=False,
+        show_down_destination_legend=False,
+    )
+    config.title_border.top.enabled = True
+    config.title_border.top.color = "123456"
+    config.header_border.right.enabled = True
+    config.header_border.right.style = "double"
+    config.hour_border.bottom.enabled = True
+    config.train_border.left.enabled = True
+    config.train_separator.enabled = True
+    config.legend_border.top.enabled = True
+
+    current_settings = {
+        "display_settings": {
+            "web_only_flag": "keep",
+            "train": {"web_train_option": 7},
+            "timetable": {"web_timetable_option": "keep"},
+        },
+        "legend_settings": {"web_legend_option": True},
+        "station_aliases": {"Station": "Alias"},
+        "train_type_fills": {"9": "999999"},
+    }
+    original_settings = deepcopy(current_settings)
+
+    converted = routes._display_settings_from_config(config, current_settings)
+    restored = routes._display_config_from_settings(converted)
+
+    assert restored == config
+    assert current_settings == original_settings
+    assert converted["display_settings"]["web_only_flag"] == "keep"
+    assert converted["display_settings"]["train"]["web_train_option"] == 7
+    assert (
+        converted["display_settings"]["timetable"]["web_timetable_option"]
+        == "keep"
+    )
+    assert converted["station_aliases"] == {"Station": "Alias"}
+    assert converted["train_type_colors"] == {"2": "A1B2C3"}
+    assert converted["train_type_fills"] == {"2": "D4E5F6"}
+    assert converted["display_settings"]["train_type_fills"] == {
+        "2": "D4E5F6"
+    }
+    assert converted["display_settings"]["train_type_minute_highlight_enabled"] == {
+        2: True
+    }
+    assert converted["legend_settings"]["show_legend"] is False
+    assert converted["legend_settings"]["show_train_type_legend"] is False
+
+
+@pytest.mark.parametrize(
+    ("config_fill", "expected_fill", "expected_enabled"),
+    [
+        (None, "ABCDEF", False),
+        ("123456", "123456", True),
+    ],
+)
+def test_display_settings_from_config_preserves_train_fill_color(
+    config_fill: str | None,
+    expected_fill: str,
+    expected_enabled: bool,
+) -> None:
+    config = TimetableDisplayConfig(train_fill=config_fill)
+    current_settings = {
+        "display_settings": {
+            "train": {
+                "train_fill": "ABCDEF",
+                "train_fill_enabled": True,
+            }
+        }
+    }
+
+    converted = routes._display_settings_from_config(config, current_settings)
+    train_settings = converted["display_settings"]["train"]
+
+    assert train_settings["train_fill"] == expected_fill
+    assert train_settings["train_fill_enabled"] is expected_enabled
+
+
+def test_display_config_round_trip_keeps_uneditable_timetable_fields_on_save(
+    parsed_railway,
+    monkeypatch,
+) -> None:
+    railway_id = _register_railway(parsed_railway, "hidden-timetable-fields")
+    saved_settings = {
+        "display_settings": {
+            "timetable": {
+                "fill": "112233",
+                "alt_fill": "223344",
+                "border_color": "334455",
+                "border_width": "medium",
+            }
+        }
+    }
+    monkeypatch.setattr(
+        routes,
+        "_load_railway_settings",
+        lambda _railway_id, _session_id: saved_settings,
+    )
+    monkeypatch.setattr(
+        routes,
+        "_save_railway_settings",
+        lambda **kwargs: saved_settings.update(kwargs) or True,
+    )
+
+    response = _test_client().post(
+        "/settings",
+        data={"railway_id": railway_id, "fill": "#ABCDEF"},
+    )
+
+    assert response.status_code == 200
+    assert saved_settings["display_settings"]["timetable"] == {
+        "up_fill": "FAFAFA",
+        "up_alt_fill": "C8E6C9",
+        "down_fill": "FAFAFA",
+        "down_alt_fill": "C8E6C9",
+        "fill": "112233",
+        "alt_fill": "223344",
+        "border_color": "334455",
+        "border_width": "medium",
+    }
+
+
 @pytest.mark.parametrize(
     ("train_settings", "expected_fill"),
     [
@@ -2011,6 +2167,51 @@ def test_hour_column_mode_is_saved_and_restored(
     assert '<option value="center" selected>中央</option>' in response.text
     assert "変更は保存後、プレビューに反映されます。" in response.text
     assert "画面幅が900px以下" in response.text
+
+
+def test_save_settings_preserves_unknown_train_display_setting(
+    parsed_railway,
+    monkeypatch,
+) -> None:
+    file_key = "unknown-train-setting-file"
+    saved_settings = {
+        "display_settings": {
+            "train": {
+                "train_column_width": 5.0,
+                "web_future_option": "preserve-me",
+            }
+        }
+    }
+    railway_id = _register_railway(parsed_railway, file_key)
+    monkeypatch.setattr(
+        routes,
+        "_load_railway_settings",
+        lambda *_args: saved_settings,
+    )
+
+    def save_settings(**kwargs) -> bool:
+        saved_settings.update(kwargs)
+        return True
+
+    monkeypatch.setattr(routes, "_save_railway_settings", save_settings)
+    response = _test_client().post(
+        "/settings",
+        data={
+            "railway_id": railway_id,
+            "station_index": str(parsed_railway.stations[0].index),
+            "train_column_width": "9.5",
+        },
+    )
+
+    assert response.status_code == 200
+    assert (
+        saved_settings["display_settings"]["train"]["web_future_option"]
+        == "preserve-me"
+    )
+    assert (
+        saved_settings["display_settings"]["train"]["train_column_width"]
+        == 9.5
+    )
 
 
 def test_center_hour_grid_renders_shared_explicit_rows_and_fallback_cells(

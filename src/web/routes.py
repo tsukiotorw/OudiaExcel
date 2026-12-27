@@ -3,7 +3,8 @@ import hashlib
 import os
 import re
 import secrets
-from dataclasses import replace
+from copy import deepcopy
+from dataclasses import asdict, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -680,6 +681,24 @@ def _display_config_from_settings(
         timetable_settings.get("down_alt_fill"),
         config.down_timetable_alt_fill,
     )
+    config.timetable_fill = _validated_color(
+        timetable_settings.get("fill"),
+        config.timetable_fill,
+    )
+    config.timetable_alt_fill = _validated_color(
+        timetable_settings.get("alt_fill"),
+        config.timetable_alt_fill,
+    )
+    config.timetable_border_color = _validated_color(
+        timetable_settings.get("border_color"),
+        config.timetable_border_color,
+    )
+    timetable_border_width = timetable_settings.get("border_width")
+    config.timetable_border_width = (
+        timetable_border_width
+        if isinstance(timetable_border_width, str)
+        else config.timetable_border_width
+    )
 
     train_settings = display_settings.get("train", {})
     if not isinstance(train_settings, dict):
@@ -999,6 +1018,169 @@ def _display_config_from_settings(
             and re.fullmatch(r"[0-9A-Fa-f]{6}", color)
         }
     return config
+
+
+def _display_settings_from_config(
+    config: TimetableDisplayConfig,
+    current_settings: dict,
+) -> dict:
+    """Convert a display config back to the Web settings structure."""
+    result = deepcopy(current_settings)
+    display_settings = result.get("display_settings", {})
+    if not isinstance(display_settings, dict):
+        display_settings = {}
+    else:
+        display_settings = deepcopy(display_settings)
+
+    def update_section(key: str, values: dict) -> None:
+        saved = display_settings.get(key, {})
+        section = deepcopy(saved) if isinstance(saved, dict) else {}
+        section.update(values)
+        display_settings[key] = section
+
+    saved_train_settings = display_settings.get("train", {})
+    saved_train_fill = (
+        saved_train_settings.get("train_fill")
+        if isinstance(saved_train_settings, dict)
+        else None
+    )
+
+    update_section(
+        "title",
+        {
+            "font_name": config.title_font_name,
+            "font_size": config.title_font_size,
+            "font_color": config.title_font_color,
+            "fill": config.title_fill,
+            "borders": asdict(config.title_border),
+        },
+    )
+    update_section(
+        "header",
+        {
+            "font_name": config.header_font_name,
+            "font_size": config.header_font_size,
+            "font_color": config.header_font_color,
+            "fill": config.header_fill,
+            "up_header_text": config.up_header_text,
+            "down_header_text": config.down_header_text,
+            "up_fill": config.up_header_fill,
+            "down_fill": config.down_header_fill,
+        },
+    )
+    update_section(
+        "hour",
+        {
+            "font_name": config.hour_font_name,
+            "font_size": config.hour_font_size,
+            "font_color": config.hour_font_color,
+            "fill": config.hour_fill,
+        },
+    )
+    display_settings["hour_column_mode"] = config.hour_column_mode
+    update_section(
+        "timetable",
+        {
+            "up_fill": config.up_timetable_fill,
+            "up_alt_fill": config.up_timetable_alt_fill,
+            "down_fill": config.down_timetable_fill,
+            "down_alt_fill": config.down_timetable_alt_fill,
+            "fill": config.timetable_fill,
+            "alt_fill": config.timetable_alt_fill,
+            "border_color": config.timetable_border_color,
+            "border_width": config.timetable_border_width,
+        },
+    )
+    update_section(
+        "train",
+        {
+            "train_column_width": config.train_column_width,
+            "destination_position": config.destination_position,
+            "train_type_position": config.train_type_position,
+            "metadata_order": config.metadata_order,
+            "train_upper_row_height": config.train_upper_row_height,
+            "train_lower_row_height": config.train_lower_row_height,
+            "metadata_font_name": config.metadata_font_name,
+            "metadata_font_size": config.metadata_font_size,
+            "minute_font_name": config.minute_font_name,
+            "minute_font_size": config.minute_font_size,
+            "destination_font_name": config.destination_font_name,
+            "destination_font_size": config.destination_font_size,
+            "destination_font_color": config.destination_font_color,
+            "destination_font_mode": config.destination_font_mode,
+            "train_type_font_name": config.train_type_font_name,
+            "train_type_font_size": config.train_type_font_size,
+            "train_type_font_color": config.train_type_font_color,
+            "train_type_font_mode": config.train_type_font_mode,
+            "minute_font_mode": config.minute_font_mode,
+            "train_font_color": config.train_font_color,
+            "train_fill": (
+                config.train_fill
+                if config.train_fill is not None
+                else saved_train_fill
+            ),
+            "train_fill_enabled": config.train_fill is not None,
+            "show_destination": config.show_destination,
+            "use_train_type_short_name": config.use_train_type_short_name,
+            "minute_color_mode": config.minute_color_mode,
+            "striped_train_fill": config.striped_train_fill,
+            "minute_font_color": config.minute_font_color,
+        },
+    )
+    display_settings["train_border"] = asdict(config.train_border)
+    display_settings["train_minute_border"] = asdict(config.train_separator)
+    update_section(
+        "legend",
+        {
+            "label_font_name": config.legend_label_font_name,
+            "label_font_size": config.legend_label_font_size,
+            "label_font_color": config.legend_label_font_color,
+            "label_fill": config.legend_label_fill,
+            "font_name": config.legend_font_name,
+            "font_size": config.legend_font_size,
+            "fill": config.legend_fill,
+            "font_color": config.legend_font_color,
+            "row_height": config.legend_row_height,
+            "show_destination_legend": config.show_destination_legend,
+            "show_up_destination_legend": config.show_up_destination_legend,
+            "show_down_destination_legend": config.show_down_destination_legend,
+        },
+    )
+    display_settings["show_legend"] = config.show_legend
+    display_settings["show_train_type_legend"] = config.show_train_type_legend
+    display_settings["header_border"] = asdict(config.header_border)
+    display_settings["hour_border"] = asdict(config.hour_border)
+    display_settings["legend_border"] = asdict(config.legend_border)
+
+    def string_keys(values: dict) -> dict[str, object]:
+        return {str(index): value for index, value in values.items()}
+
+    display_settings["train_type_column_visible"] = string_keys(
+        config.train_type_column_visible
+    )
+    display_settings["train_type_legend_visible"] = string_keys(
+        config.train_type_visible
+    )
+    display_settings["train_type_fills"] = string_keys(config.train_type_fills)
+    display_settings["train_type_minute_highlight_enabled"] = deepcopy(
+        config.train_type_minute_highlight_enabled
+    )
+    display_settings["train_type_minute_highlight_fills"] = string_keys(
+        config.train_type_minute_highlight_fills
+    )
+
+    result["train_type_colors"] = string_keys(config.train_type_colors)
+    result["train_type_fills"] = string_keys(config.train_type_fills)
+    legend_settings = result.get("legend_settings", {})
+    if not isinstance(legend_settings, dict):
+        legend_settings = {}
+    else:
+        legend_settings = deepcopy(legend_settings)
+    legend_settings["show_legend"] = config.show_legend
+    legend_settings["show_train_type_legend"] = config.show_train_type_legend
+    result["legend_settings"] = legend_settings
+    result["display_settings"] = display_settings
+    return result
 
 
 def _valid_font_size(value: object, default: int) -> int:
@@ -1861,7 +2043,7 @@ async def save_settings(
     if not isinstance(saved_train_display, dict):
         saved_train_display = {}
 
-    train_display_settings = {}
+    train_display_settings = deepcopy(saved_train_display)
 
     for item, choices in _ENTRY_FONT_MODE_CHOICES.items():
         key = f"{item}_font_mode"
@@ -2010,7 +2192,7 @@ async def save_settings(
     saved_timetable_display = display_settings.get("timetable", {})
     if not isinstance(saved_timetable_display, dict):
         saved_timetable_display = {}
-    display_settings["timetable"] = {
+    timetable_settings = {
         key: (
             submitted[1:].upper()
             if re.fullmatch(r"#[0-9A-Fa-f]{6}", (submitted := str(
@@ -2023,6 +2205,15 @@ async def save_settings(
         )
         for key, default in timetable_fill_defaults.items()
     }
+    timetable_settings.update(
+        {
+            "fill": existing_config.timetable_fill,
+            "alt_fill": existing_config.timetable_alt_fill,
+            "border_color": existing_config.timetable_border_color,
+            "border_width": existing_config.timetable_border_width,
+        }
+    )
+    display_settings["timetable"] = timetable_settings
 
     # 列車種別ごとの表示・非表示
     train_type_column_visible = {}

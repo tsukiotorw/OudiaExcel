@@ -9,10 +9,62 @@ import pytest
 
 from src.application.preset_settings import (
     Preset,
+    load_presets_json,
     load_official_presets,
     load_presets,
+    presets_to_json,
     save_presets,
 )
+
+
+def test_json_string_round_trip_and_preserves_extra_config() -> None:
+    preset = Preset(
+        "preset-one", "表示", None, TimetableDisplayConfig(),
+        {"future_option": {"enabled": True}},
+    )
+    restored = load_presets_json(presets_to_json([preset]).encode("utf-8"))
+    assert restored[0].extra_config == {"future_option": {"enabled": True}}
+
+
+def test_json_api_rejects_excessive_nesting() -> None:
+    nested = "[]"
+    for _ in range(25):
+        nested = f"[{nested}]"
+    with pytest.raises(ValueError):
+        load_presets_json(
+            '{"version":2,"presets":[],"unknown":' + nested + "}"
+        )
+
+
+def test_json_api_rejects_payload_over_one_mib() -> None:
+    with pytest.raises(ValueError):
+        load_presets_json(b" " * (1024 * 1024 + 1))
+
+
+def test_json_api_rejects_invalid_unicode_surrogate() -> None:
+    data = '{"version":2,"presets":[],"unknown":"\ud800"}'
+
+    with pytest.raises(ValueError):
+        load_presets_json(data)
+
+
+def test_json_api_rejects_excessive_extra_config_nesting_on_export() -> None:
+    nested: object = "value"
+    for _ in range(preset_settings._MAX_PRESET_JSON_DEPTH + 1):
+        nested = [nested]
+
+    preset = Preset(
+        "deep-nesting",
+        "過剰ネスト",
+        None,
+        TimetableDisplayConfig(),
+        {"future_option": nested},
+    )
+
+    with pytest.raises(ValueError):
+        presets_to_json([preset])
+
+
 from src.application import preset_settings
 from src.timetable.display_config import (
     BorderConfig,
@@ -982,7 +1034,7 @@ def test_extra_config_rejects_excessive_nesting(
     oud2_path: Path,
 ) -> None:
     value: object = None
-    for _ in range(preset_settings._MAX_EXTRA_CONFIG_DEPTH + 1):
+    for _ in range(preset_settings._MAX_PRESET_JSON_DEPTH + 1):
         value = [value]
 
     _assert_invalid_extra_config_preserves_file(oud2_path, value)
