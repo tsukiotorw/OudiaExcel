@@ -1212,6 +1212,7 @@ def _render_page(
     station_index: int | None = None,
     message: str | None = None,
     active_tab: str = "stations",
+    design_applied: bool = False,
 ):
     active_tab = _normalize_active_tab(active_tab)
     railway = None
@@ -1872,6 +1873,7 @@ def _render_page(
             "show_train_type_legend": show_train_type_legend,
             "display_settings": display_settings,
             "active_tab": active_tab,
+            "design_applied": design_applied,
             "hour_column_mode": display_config.hour_column_mode,
             "hour_common_fill": (
                 display_config.train_fill
@@ -2949,7 +2951,12 @@ async def upload_preset(
     """プリセットJSONを検証して適用し、保存する。"""
     session_id, is_new_session = _get_session_id(request)
 
-    def page(*, error: str | None = None, message: str | None = None):
+    def page(
+        *,
+        error: str | None = None,
+        message: str | None = None,
+        design_applied: bool = False,
+    ):
         try:
             selected_index = int(station_index)
         except ValueError:
@@ -2962,6 +2969,7 @@ async def upload_preset(
             error=error,
             message=message,
             active_tab=active_tab,
+            design_applied=design_applied,
         )
         return _set_session_cookie(response, session_id, is_new_session)
 
@@ -3005,7 +3013,10 @@ async def upload_preset(
     ):
         return page()
 
-    return page(message=f"プリセット「{preset.name}」を適用しました。")
+    return page(
+        message=f"プリセット「{preset.name}」を適用しました。",
+        design_applied=True,
+    )
 
 
 @router.post("/export/excel")

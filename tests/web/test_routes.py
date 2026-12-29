@@ -3610,3 +3610,22 @@ def test_upload_preset_rejects_file_without_saving(
     assert response.status_code == 200
     assert "を適用しました" not in response.text
     assert routes._load_railway_settings(railway_id, "test-session") == before
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        (_presets_json(("a", "Font A")), 'data-design-applied="true"'),
+        ("broken", 'data-design-applied=""'),
+    ],
+)
+def test_upload_preset_marks_page_for_design_record(
+    parsed_railway,
+    content: str,
+    expected: str,
+) -> None:
+    railway_id = _register_railway(parsed_railway, "preset-record")
+
+    response = _upload_preset(_test_client(), railway_id, content)
+
+    assert expected in response.text

@@ -1423,6 +1423,122 @@
                             });
                         })();
                     </script>
+                    <button
+                        type="button"
+                        id="restore_design"
+                        data-design-applied="{{ 'true' if design_applied else '' }}"
+                        hidden
+                    >前回のデザインを復元</button>
+                    <script>
+                        // デザイン設定をプリセットJSONとしてブラウザに記録し、復元できるようにする。
+                        (() => {
+                            const storageKey = "oudiaexcel.design";
+                            const previousKey = "oudiaexcel.design.previous";
+                            const form = document.getElementById("settings-form");
+                            const button = document.getElementById("restore_design");
+                            const file = document.getElementById("preset_file");
+                            const railwayId = form.elements.railway_id.value;
+                            // 駅設定・列車種別ごとの設定・プリセット操作欄の変更は記録しない
+                            const ignored = /^(alias_|no_mark_|preset_)|^train_type_.*_\d+$/;
+                            let timer = null;
+                            let latest = 0;
+
+                            // 路線を読み込み直すまで、開いた時点の記録を復元対象として保持する
+                            let previous = "";
+                            try {
+                                const kept = JSON.parse(sessionStorage.getItem(previousKey));
+                                if (kept && kept.railwayId === railwayId) {
+                                    previous = kept.data;
+                                } else {
+                                    previous = localStorage.getItem(storageKey) || "";
+                                    sessionStorage.setItem(
+                                        previousKey,
+                                        JSON.stringify({ railwayId, data: previous })
+                                    );
+                                }
+                            } catch {
+                                // ストレージが使えない場合は、復元機能を使わない
+                            }
+
+                            const record = async () => {
+                                clearTimeout(timer);
+                                timer = null;
+                                const sequence = ++latest;
+                                const body = new URLSearchParams();
+                                for (const [key, value] of new FormData(form)) {
+                                    if (typeof value === "string" && !key.startsWith("preset_")) {
+                                        body.append(key, value);
+                                    }
+                                }
+                                body.set("preset_name", "autosave");
+                                try {
+                                    const response = await fetch("/presets/download", {
+                                        method: "POST",
+                                        body,
+                                    });
+                                    const type = response.headers.get("content-type") || "";
+                                    const data = await response.text();
+                                    if (sequence === latest && type.startsWith("application/json")) {
+                                        localStorage.setItem(storageKey, data);
+                                    }
+                                } catch {
+                                    // 記録に失敗しても、画面の操作は続けられる
+                                }
+                            };
+
+                            const schedule = (event) => {
+                                const name = event.target.name;
+                                if (!name || ignored.test(name)) {
+                                    return;
+                                }
+                                clearTimeout(timer);
+                                timer = setTimeout(record, 1000);
+                            };
+                            // form属性で紐づく欄も含めるため、documentで受け取る
+                            for (const type of ["input", "change"]) {
+                                document.addEventListener(type, (event) => {
+                                    if (event.target.form === form) {
+                                        schedule(event);
+                                    }
+                                });
+                            }
+                            // 記録前に画面が切り替わる場合は、次の画面で記録する
+                            const pendingKey = "oudiaexcel.design.pending";
+                            form.addEventListener("submit", () => {
+                                if (timer === null) {
+                                    return;
+                                }
+                                try {
+                                    sessionStorage.setItem(pendingKey, railwayId);
+                                } catch {
+                                    // 記録できなくても、送信は続ける
+                                }
+                            });
+                            let pending = false;
+                            try {
+                                pending = sessionStorage.getItem(pendingKey) === railwayId;
+                                sessionStorage.removeItem(pendingKey);
+                            } catch {
+                                // ストレージが使えない場合は何もしない
+                            }
+                            if (pending || button.dataset.designApplied) {
+                                record();
+                            }
+
+                            if (previous) {
+                                button.hidden = false;
+                                button.addEventListener("click", () => {
+                                    const transfer = new DataTransfer();
+                                    transfer.items.add(
+                                        new File([previous], "previous.json", { type: "application/json" })
+                                    );
+                                    file.files = transfer.files;
+                                    document.getElementById("preset_id").replaceChildren();
+                                    form.requestSubmit(document.getElementById("apply_preset"));
+                                });
+                            }
+                        })();
+                    </script>
                     <script>
                         (() => {
                             const name = document.getElementById("preset_name");
