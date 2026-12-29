@@ -14,10 +14,17 @@ from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.background import BackgroundTask
+from starlette.datastructures import UploadFile as FormUploadFile
 
 from src.application.excel_export import export_station_timetable
 from src.application.oud2_loader import load_oud2
-from src.application.preset_settings import Preset, presets_to_json
+from src.application.preset_settings import (
+    MAX_PRESET_JSON_BYTES,
+    Preset,
+    apply_preset,
+    load_presets_json,
+    presets_to_json,
+)
 from src.application.station_timetable import generate_station_timetable
 from src.models.railway import Railway
 from src.models.station import Station
@@ -2929,6 +2936,76 @@ async def download_preset(
         },
     )
     return _set_session_cookie(response, session_id, is_new_session)
+
+
+@router.post("/presets/upload", response_class=HTMLResponse)
+async def upload_preset(
+    request: Request,
+    railway_id: str = Form(...),
+    station_index: str = Form(""),
+    active_tab: str = Form("title"),
+    preset_id: str = Form(""),
+):
+    """プリセットJSONを検証して適用し、保存する。"""
+    session_id, is_new_session = _get_session_id(request)
+
+    def page(*, error: str | None = None, message: str | None = None):
+        try:
+            selected_index = int(station_index)
+        except ValueError:
+            selected_index = None
+        response = _render_page(
+            request,
+            session_id=session_id,
+            railway_id=railway_id,
+            station_index=selected_index,
+            error=error,
+            message=message,
+            active_tab=active_tab,
+        )
+        return _set_session_cookie(response, session_id, is_new_session)
+
+    stored_railway = railway_store.get(railway_id, session_id)
+    if stored_railway is None:
+        return page()
+
+    form_data = await request.form()
+    preset_file = form_data.get("preset_file")
+    if not isinstance(preset_file, FormUploadFile) or not preset_file.filename:
+        return page(error="プリセットファイルを選択してください。")
+
+    # 上限を1バイト超えて読めれば、大きすぎると判定できる。
+    data = await preset_file.read(MAX_PRESET_JSON_BYTES + 1)
+    try:
+        presets = load_presets_json(data)
+    except ValueError as error:
+        return page(error=f"プリセットを読み込めませんでした。{error}")
+
+    if not preset_id and len(presets) == 1:
+        preset_id = presets[0].id
+    preset = next((item for item in presets if item.id == preset_id), None)
+    if preset is None:
+        return page(error="適用するプリセットを選択してください。")
+
+    # 画面の現在値を基準にし、駅設定と列車種別の設定を維持する。
+    railway, _ = stored_railway
+    current_settings = _build_settings_from_form(
+        form_data,
+        railway,
+        _load_railway_settings(railway_id, session_id) or {},
+    )
+    applied_config = apply_preset(
+        _display_config_from_settings(current_settings),
+        preset,
+    )
+    if not _save_railway_settings(
+        railway_id=railway_id,
+        session_id=session_id,
+        **_display_settings_from_config(applied_config, current_settings),
+    ):
+        return page()
+
+    return page(message=f"プリセット「{preset.name}」を適用しました。")
 
 
 @router.post("/export/excel")

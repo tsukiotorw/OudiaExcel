@@ -41,7 +41,7 @@ _TRAIN_TYPE_CONFIG_FIELDS = {
     "train_type_minute_highlight_enabled",
     "train_type_minute_highlight_fills",
 }
-_MAX_PRESET_JSON_BYTES = 1024 * 1024
+MAX_PRESET_JSON_BYTES = 1024 * 1024
 _MAX_PRESET_JSON_DEPTH = 20
 
 
@@ -239,7 +239,7 @@ def _reject_json_constant(value: str) -> None:
 
 def _read_document(path: Path) -> Any:
     try:
-        if path.stat().st_size > _MAX_PRESET_JSON_BYTES:
+        if path.stat().st_size > MAX_PRESET_JSON_BYTES:
             raise ValueError("プリセットJSONは1MiB以下にしてください")
         with path.open("r", encoding="utf-8") as file:
             return json.load(file, parse_constant=_reject_json_constant)
@@ -270,7 +270,7 @@ def _check_json_depth(value: object) -> None:
 def load_presets_json(data: str | bytes) -> list[Preset]:
     """JSON文字列またはバイト列からv2プリセットを検証して読み込む。"""
     if isinstance(data, bytes):
-        if len(data) > _MAX_PRESET_JSON_BYTES:
+        if len(data) > MAX_PRESET_JSON_BYTES:
             raise ValueError("プリセットJSONは1MiB以下にしてください")
         try:
             data = data.decode("utf-8")
@@ -283,7 +283,7 @@ def load_presets_json(data: str | bytes) -> list[Preset]:
     except UnicodeEncodeError as exc:
         raise _invalid_data("JSON文字コード") from exc
 
-    if len(encoded_data) > _MAX_PRESET_JSON_BYTES:
+    if len(encoded_data) > MAX_PRESET_JSON_BYTES:
         raise ValueError("プリセットJSONは1MiB以下にしてください")
     try:
         document = json.loads(data, parse_constant=_reject_json_constant)
@@ -321,7 +321,7 @@ def presets_to_json(presets: list[Preset]) -> str:
         indent=2,
         allow_nan=False,
     )
-    if len(result.encode("utf-8")) > _MAX_PRESET_JSON_BYTES:
+    if len(result.encode("utf-8")) > MAX_PRESET_JSON_BYTES:
         raise ValueError("プリセットJSONは1MiB以下にしてください")
     return result + "\n"
 

@@ -13,7 +13,11 @@ from starlette.requests import Request
 from openpyxl import load_workbook
 import pytest
 
-from src.application.preset_settings import load_presets_json
+from src.application.preset_settings import (
+    Preset,
+    load_presets_json,
+    presets_to_json,
+)
 from src.application.station_timetable import generate_station_timetable
 from src.models.railway import Railway
 from src.models.station import Station
@@ -3496,3 +3500,113 @@ def test_download_preset_rejects_invalid_request(
 
     assert "content-disposition" not in response.headers
     assert response.headers["content-type"].startswith("text/html")
+
+
+def _upload_preset(client, railway_id: str, content, **form):
+    return client.post(
+        "/presets/upload",
+        data={"railway_id": railway_id, **form},
+        files={"preset_file": ("design.json", content, "application/json")},
+    )
+
+
+def _presets_json(*presets: tuple[str, str]) -> str:
+    return presets_to_json(
+        [
+            Preset(
+                id=preset_id,
+                name=preset_id,
+                base_preset_id=None,
+                config=TimetableDisplayConfig(title_font_name=font_name),
+            )
+            for preset_id, font_name in presets
+        ]
+    )
+
+
+def test_upload_preset_applies_design_and_keeps_railway_settings(
+    parsed_railway,
+) -> None:
+    client = _test_client()
+    form = {
+        "alias_0": "略称",
+        "no_mark_1": "true",
+        "train_type_color_0": "#ABCDEF",
+        "train_type_fill_enabled_0": "true",
+        "train_type_fill_0": "#123456",
+        "train_type_minute_highlight_enabled_0": "true",
+        "train_type_minute_highlight_fill_0": "#654321",
+        "title_font_name": "Unsaved Font",
+    }
+    saved_id = _register_railway(parsed_railway, "preset-upload-saved")
+    client.post("/settings", data={"railway_id": saved_id, **form})
+    expected = routes._load_railway_settings(saved_id, "test-session")
+    railway_id = _register_railway(parsed_railway, "preset-upload")
+
+    response = _upload_preset(
+        client, railway_id, _presets_json(("a", "Preset Font")), **form
+    )
+
+    assert response.status_code == 200
+    assert "プリセット「a」を適用しました。" in response.text
+    actual = routes._load_railway_settings(railway_id, "test-session")
+    actual_config = routes._display_config_from_settings(actual)
+    expected_config = routes._display_config_from_settings(expected)
+    assert actual_config.title_font_name == "Preset Font"
+    for key in ("station_aliases", "station_no_mark"):
+        assert actual[key] == expected[key]
+    for name in (
+        "train_type_colors",
+        "train_type_fills",
+        "train_type_visible",
+        "train_type_column_visible",
+        "train_type_minute_highlight_enabled",
+        "train_type_minute_highlight_fills",
+    ):
+        assert getattr(actual_config, name) == getattr(expected_config, name)
+
+
+def test_upload_preset_applies_selected_preset(parsed_railway) -> None:
+    railway_id = _register_railway(parsed_railway, "preset-select")
+
+    _upload_preset(
+        _test_client(),
+        railway_id,
+        _presets_json(("a", "Font A"), ("b", "Font B")),
+        preset_id="b",
+    )
+
+    settings = routes._load_railway_settings(railway_id, "test-session")
+    config = routes._display_config_from_settings(settings)
+    assert config.title_font_name == "Font B"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        "",
+        " " * (1024 * 1024 + 1),
+        _presets_json(("a", "Font A"), ("b", "Font B")),
+    ],
+    ids=["broken", "empty", "too-large", "not-selected"],
+)
+def test_upload_preset_rejects_file_without_saving(
+    parsed_railway,
+    content: str,
+) -> None:
+    railway_id = _register_railway(parsed_railway, "preset-reject")
+    client = _test_client()
+    client.post(
+        "/settings",
+        data={"railway_id": railway_id, "title_font_name": "Saved Font"},
+    )
+    before = routes._load_railway_settings(railway_id, "test-session")
+
+    response = _upload_preset(
+        client, railway_id, content, title_font_name="Unsaved Font"
+    )
+
+    assert response.status_code == 200
+    assert "を適用しました" not in response.text
+    assert routes._load_railway_settings(railway_id, "test-session") == before

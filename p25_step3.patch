@@ -1,0 +1,351 @@
+diff --git a/src/application/preset_settings.py b/src/application/preset_settings.py
+index 770a6d7..6cf2dd3 100644
+--- a/src/application/preset_settings.py
++++ b/src/application/preset_settings.py
+@@ -41,7 +41,7 @@ _TRAIN_TYPE_CONFIG_FIELDS = {
+     "train_type_minute_highlight_enabled",
+     "train_type_minute_highlight_fills",
+ }
+-_MAX_PRESET_JSON_BYTES = 1024 * 1024
++MAX_PRESET_JSON_BYTES = 1024 * 1024
+ _MAX_PRESET_JSON_DEPTH = 20
+ 
+ 
+@@ -239,7 +239,7 @@ def _reject_json_constant(value: str) -> None:
+ 
+ def _read_document(path: Path) -> Any:
+     try:
+-        if path.stat().st_size > _MAX_PRESET_JSON_BYTES:
++        if path.stat().st_size > MAX_PRESET_JSON_BYTES:
+             raise ValueError("プリセットJSONは1MiB以下にしてください")
+         with path.open("r", encoding="utf-8") as file:
+             return json.load(file, parse_constant=_reject_json_constant)
+@@ -270,7 +270,7 @@ def _check_json_depth(value: object) -> None:
+ def load_presets_json(data: str | bytes) -> list[Preset]:
+     """JSON文字列またはバイト列からv2プリセットを検証して読み込む。"""
+     if isinstance(data, bytes):
+-        if len(data) > _MAX_PRESET_JSON_BYTES:
++        if len(data) > MAX_PRESET_JSON_BYTES:
+             raise ValueError("プリセットJSONは1MiB以下にしてください")
+         try:
+             data = data.decode("utf-8")
+@@ -283,7 +283,7 @@ def load_presets_json(data: str | bytes) -> list[Preset]:
+     except UnicodeEncodeError as exc:
+         raise _invalid_data("JSON文字コード") from exc
+ 
+-    if len(encoded_data) > _MAX_PRESET_JSON_BYTES:
++    if len(encoded_data) > MAX_PRESET_JSON_BYTES:
+         raise ValueError("プリセットJSONは1MiB以下にしてください")
+     try:
+         document = json.loads(data, parse_constant=_reject_json_constant)
+@@ -321,7 +321,7 @@ def presets_to_json(presets: list[Preset]) -> str:
+         indent=2,
+         allow_nan=False,
+     )
+-    if len(result.encode("utf-8")) > _MAX_PRESET_JSON_BYTES:
++    if len(result.encode("utf-8")) > MAX_PRESET_JSON_BYTES:
+         raise ValueError("プリセットJSONは1MiB以下にしてください")
+     return result + "\n"
+ 
+diff --git a/src/web/routes.py b/src/web/routes.py
+index ce8ffcc..6399fd9 100644
+--- a/src/web/routes.py
++++ b/src/web/routes.py
+@@ -14,10 +14,17 @@ from fastapi import APIRouter, File, Form, Request, UploadFile
+ from fastapi.responses import FileResponse, HTMLResponse, Response
+ from fastapi.templating import Jinja2Templates
+ from starlette.background import BackgroundTask
++from starlette.datastructures import UploadFile as FormUploadFile
+ 
+ from src.application.excel_export import export_station_timetable
+ from src.application.oud2_loader import load_oud2
+-from src.application.preset_settings import Preset, presets_to_json
++from src.application.preset_settings import (
++    MAX_PRESET_JSON_BYTES,
++    Preset,
++    apply_preset,
++    load_presets_json,
++    presets_to_json,
++)
+ from src.application.station_timetable import generate_station_timetable
+ from src.models.railway import Railway
+ from src.models.station import Station
+@@ -2931,6 +2938,76 @@ async def download_preset(
+     return _set_session_cookie(response, session_id, is_new_session)
+ 
+ 
++@router.post("/presets/upload", response_class=HTMLResponse)
++async def upload_preset(
++    request: Request,
++    railway_id: str = Form(...),
++    station_index: str = Form(""),
++    active_tab: str = Form("title"),
++    preset_id: str = Form(""),
++):
++    """プリセットJSONを検証して適用し、保存する。"""
++    session_id, is_new_session = _get_session_id(request)
++
++    def page(*, error: str | None = None, message: str | None = None):
++        try:
++            selected_index = int(station_index)
++        except ValueError:
++            selected_index = None
++        response = _render_page(
++            request,
++            session_id=session_id,
++            railway_id=railway_id,
++            station_index=selected_index,
++            error=error,
++            message=message,
++            active_tab=active_tab,
++        )
++        return _set_session_cookie(response, session_id, is_new_session)
++
++    stored_railway = railway_store.get(railway_id, session_id)
++    if stored_railway is None:
++        return page()
++
++    form_data = await request.form()
++    preset_file = form_data.get("preset_file")
++    if not isinstance(preset_file, FormUploadFile) or not preset_file.filename:
++        return page(error="プリセットファイルを選択してください。")
++
++    # 上限を1バイト超えて読めれば、大きすぎると判定できる。
++    data = await preset_file.read(MAX_PRESET_JSON_BYTES + 1)
++    try:
++        presets = load_presets_json(data)
++    except ValueError as error:
++        return page(error=f"プリセットを読み込めませんでした。{error}")
++
++    if not preset_id and len(presets) == 1:
++        preset_id = presets[0].id
++    preset = next((item for item in presets if item.id == preset_id), None)
++    if preset is None:
++        return page(error="適用するプリセットを選択してください。")
++
++    # 画面の現在値を基準にし、駅設定と列車種別の設定を維持する。
++    railway, _ = stored_railway
++    current_settings = _build_settings_from_form(
++        form_data,
++        railway,
++        _load_railway_settings(railway_id, session_id) or {},
++    )
++    applied_config = apply_preset(
++        _display_config_from_settings(current_settings),
++        preset,
++    )
++    if not _save_railway_settings(
++        railway_id=railway_id,
++        session_id=session_id,
++        **_display_settings_from_config(applied_config, current_settings),
++    ):
++        return page()
++
++    return page(message=f"プリセット「{preset.name}」を適用しました。")
++
++
+ @router.post("/export/excel")
+ async def export_excel(
+     request: Request,
+diff --git a/src/web/templates/index.html b/src/web/templates/index.html
+index 56d4081..accc7ff 100644
+--- a/src/web/templates/index.html
++++ b/src/web/templates/index.html
+@@ -1363,6 +1363,66 @@
+                         >プリセットをダウンロード</button>
+                         <p id="preset_name_message" role="alert" hidden>プリセット名を入力してください。</p>
+                     </div>
++
++                    <div class="preset-upload">
++                        <label for="preset_file">プリセットファイル（.json）</label>
++                        <input
++                            type="file"
++                            id="preset_file"
++                            name="preset_file"
++                            form="settings-form"
++                            accept=".json,application/json"
++                        >
++                        <div id="preset_select_area" hidden>
++                            <label for="preset_id">適用するプリセット</label>
++                            <select id="preset_id" name="preset_id" form="settings-form"></select>
++                        </div>
++                        <button
++                            type="submit"
++                            id="apply_preset"
++                            form="settings-form"
++                            formaction="/presets/upload"
++                            formenctype="multipart/form-data"
++                        >プリセットを適用</button>
++                        <p id="preset_file_message" role="alert" hidden>プリセットファイルを選択してください。</p>
++                    </div>
++                    <script>
++                        (() => {
++                            const file = document.getElementById("preset_file");
++                            const area = document.getElementById("preset_select_area");
++                            const select = document.getElementById("preset_id");
++                            const message = document.getElementById("preset_file_message");
++
++                            // 複数件のときだけ一覧を出す。内容の検証はサーバーで行う。
++                            file.addEventListener("change", async () => {
++                                message.hidden = true;
++                                area.hidden = true;
++                                select.replaceChildren();
++                                const selected = file.files[0];
++                                if (!selected || selected.size > 1024 * 1024) {
++                                    return;
++                                }
++                                try {
++                                    const { presets } = JSON.parse(await selected.text());
++                                    if (file.files[0] !== selected || presets.length < 2) {
++                                        return;
++                                    }
++                                    select.replaceChildren(
++                                        ...presets.map((preset) => new Option(preset.name, preset.id))
++                                    );
++                                    area.hidden = false;
++                                } catch {
++                                    // 不正なファイルは、適用時にサーバーがエラーを表示する
++                                }
++                            });
++                            document.getElementById("apply_preset").addEventListener("click", (event) => {
++                                if (!file.files.length) {
++                                    event.preventDefault();
++                                    message.hidden = false;
++                                }
++                            });
++                        })();
++                    </script>
+                     <script>
+                         (() => {
+                             const name = document.getElementById("preset_name");
+diff --git a/tests/web/test_routes.py b/tests/web/test_routes.py
+index aac5d34..79399ff 100644
+--- a/tests/web/test_routes.py
++++ b/tests/web/test_routes.py
+@@ -13,7 +13,11 @@ from starlette.requests import Request
+ from openpyxl import load_workbook
+ import pytest
+ 
+-from src.application.preset_settings import load_presets_json
++from src.application.preset_settings import (
++    Preset,
++    load_presets_json,
++    presets_to_json,
++)
+ from src.application.station_timetable import generate_station_timetable
+ from src.models.railway import Railway
+ from src.models.station import Station
+@@ -3496,3 +3500,113 @@ def test_download_preset_rejects_invalid_request(
+ 
+     assert "content-disposition" not in response.headers
+     assert response.headers["content-type"].startswith("text/html")
++
++
++def _upload_preset(client, railway_id: str, content, **form):
++    return client.post(
++        "/presets/upload",
++        data={"railway_id": railway_id, **form},
++        files={"preset_file": ("design.json", content, "application/json")},
++    )
++
++
++def _presets_json(*presets: tuple[str, str]) -> str:
++    return presets_to_json(
++        [
++            Preset(
++                id=preset_id,
++                name=preset_id,
++                base_preset_id=None,
++                config=TimetableDisplayConfig(title_font_name=font_name),
++            )
++            for preset_id, font_name in presets
++        ]
++    )
++
++
++def test_upload_preset_applies_design_and_keeps_railway_settings(
++    parsed_railway,
++) -> None:
++    client = _test_client()
++    form = {
++        "alias_0": "略称",
++        "no_mark_1": "true",
++        "train_type_color_0": "#ABCDEF",
++        "train_type_fill_enabled_0": "true",
++        "train_type_fill_0": "#123456",
++        "train_type_minute_highlight_enabled_0": "true",
++        "train_type_minute_highlight_fill_0": "#654321",
++        "title_font_name": "Unsaved Font",
++    }
++    saved_id = _register_railway(parsed_railway, "preset-upload-saved")
++    client.post("/settings", data={"railway_id": saved_id, **form})
++    expected = routes._load_railway_settings(saved_id, "test-session")
++    railway_id = _register_railway(parsed_railway, "preset-upload")
++
++    response = _upload_preset(
++        client, railway_id, _presets_json(("a", "Preset Font")), **form
++    )
++
++    assert response.status_code == 200
++    assert "プリセット「a」を適用しました。" in response.text
++    actual = routes._load_railway_settings(railway_id, "test-session")
++    actual_config = routes._display_config_from_settings(actual)
++    expected_config = routes._display_config_from_settings(expected)
++    assert actual_config.title_font_name == "Preset Font"
++    for key in ("station_aliases", "station_no_mark"):
++        assert actual[key] == expected[key]
++    for name in (
++        "train_type_colors",
++        "train_type_fills",
++        "train_type_visible",
++        "train_type_column_visible",
++        "train_type_minute_highlight_enabled",
++        "train_type_minute_highlight_fills",
++    ):
++        assert getattr(actual_config, name) == getattr(expected_config, name)
++
++
++def test_upload_preset_applies_selected_preset(parsed_railway) -> None:
++    railway_id = _register_railway(parsed_railway, "preset-select")
++
++    _upload_preset(
++        _test_client(),
++        railway_id,
++        _presets_json(("a", "Font A"), ("b", "Font B")),
++        preset_id="b",
++    )
++
++    settings = routes._load_railway_settings(railway_id, "test-session")
++    config = routes._display_config_from_settings(settings)
++    assert config.title_font_name == "Font B"
++
++
++@pytest.mark.parametrize(
++    "content",
++    [
++        "not json",
++        "",
++        " " * (1024 * 1024 + 1),
++        _presets_json(("a", "Font A"), ("b", "Font B")),
++    ],
++    ids=["broken", "empty", "too-large", "not-selected"],
++)
++def test_upload_preset_rejects_file_without_saving(
++    parsed_railway,
++    content: str,
++) -> None:
++    railway_id = _register_railway(parsed_railway, "preset-reject")
++    client = _test_client()
++    client.post(
++        "/settings",
++        data={"railway_id": railway_id, "title_font_name": "Saved Font"},
++    )
++    before = routes._load_railway_settings(railway_id, "test-session")
++
++    response = _upload_preset(
++        client, railway_id, content, title_font_name="Unsaved Font"
++    )
++
++    assert response.status_code == 200
++    assert "を適用しました" not in response.text
++    assert routes._load_railway_settings(railway_id, "test-session") == before

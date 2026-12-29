@@ -1363,6 +1363,66 @@
                         >プリセットをダウンロード</button>
                         <p id="preset_name_message" role="alert" hidden>プリセット名を入力してください。</p>
                     </div>
+
+                    <div class="preset-upload">
+                        <label for="preset_file">プリセットファイル（.json）</label>
+                        <input
+                            type="file"
+                            id="preset_file"
+                            name="preset_file"
+                            form="settings-form"
+                            accept=".json,application/json"
+                        >
+                        <div id="preset_select_area" hidden>
+                            <label for="preset_id">適用するプリセット</label>
+                            <select id="preset_id" name="preset_id" form="settings-form"></select>
+                        </div>
+                        <button
+                            type="submit"
+                            id="apply_preset"
+                            form="settings-form"
+                            formaction="/presets/upload"
+                            formenctype="multipart/form-data"
+                        >プリセットを適用</button>
+                        <p id="preset_file_message" role="alert" hidden>プリセットファイルを選択してください。</p>
+                    </div>
+                    <script>
+                        (() => {
+                            const file = document.getElementById("preset_file");
+                            const area = document.getElementById("preset_select_area");
+                            const select = document.getElementById("preset_id");
+                            const message = document.getElementById("preset_file_message");
+
+                            // 複数件のときだけ一覧を出す。内容の検証はサーバーで行う。
+                            file.addEventListener("change", async () => {
+                                message.hidden = true;
+                                area.hidden = true;
+                                select.replaceChildren();
+                                const selected = file.files[0];
+                                if (!selected || selected.size > 1024 * 1024) {
+                                    return;
+                                }
+                                try {
+                                    const { presets } = JSON.parse(await selected.text());
+                                    if (file.files[0] !== selected || presets.length < 2) {
+                                        return;
+                                    }
+                                    select.replaceChildren(
+                                        ...presets.map((preset) => new Option(preset.name, preset.id))
+                                    );
+                                    area.hidden = false;
+                                } catch {
+                                    // 不正なファイルは、適用時にサーバーがエラーを表示する
+                                }
+                            });
+                            document.getElementById("apply_preset").addEventListener("click", (event) => {
+                                if (!file.files.length) {
+                                    event.preventDefault();
+                                    message.hidden = false;
+                                }
+                            });
+                        })();
+                    </script>
                     <script>
                         (() => {
                             const name = document.getElementById("preset_name");
