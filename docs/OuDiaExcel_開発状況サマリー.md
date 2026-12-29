@@ -1,5 +1,5 @@
 # OuDiaExcel 開発状況サマリー
-最終更新：2026年12月23日
+最終更新：2026年12月29日
 
 ## 1. プロジェクト概要
 
@@ -107,9 +107,16 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 - `hour_column_mode`、`train_column_width`
 - 駅略称・無印設定（同名駅の入力欄を同期するJSはあるが、プレビューの描画更新はない）
 
+#### P2.5：プリセット機能
+
+- ダウンロード（`POST /presets/download`）：画面の現在値を、保存せずに`<プリセット名>.json`として出力する。解析処理は保存と共通（`_build_settings_from_form()`）
+- アップロードと適用（`POST /presets/upload`）：検証して適用し、保存する。複数件は一覧から1件を選ぶ。駅略称・無印と列車種別の設定は、画面の現在値を保持する。エラー時は保存内容を変えない（未保存の入力は失われる）
+- デザインの復元：デザイン設定の変更を`localStorage`にプリセットJSON v2で自動記録する。復元対象は、路線を読み込み直した時点の記録。ブラウザごとに1件で、複数タブでは最後の変更が残る
+- 設定の逆変換は`_display_settings_from_config()`。列の幅と行の高さは、入力欄の刻みに丸める
+
 ### 未実装
 
-- プリセット機能
+- 公式プリセットの選択UI（公式プリセットの中身が空のため）
 
 ## 7. 共通設定モデルとプリセット（Step4）
 
@@ -119,7 +126,7 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 - `train_fill_enabled`、`show_station_legend`は共通設定に取り込まない。後者はWindowsの`show_destination_legend`と機能が重複する。
 - `use_train_type_short_name`はデザイン設定として、プリセット対象。
 
-### プリセットJSON v2（Windows版で実装済み）
+### プリセットJSON v2（Windows版・Web版で実装済み）
 
 - `version: 2`のみ。v1は読み込み拒否。公式プリセットJSON（`keio.json`、`jr_east.json`）は`version: 2`で、中身は空（`presets: []`）。
 - 列車種別インデックス依存の6項目（`train_type_colors`、`train_type_fills`、`train_type_visible`、`train_type_column_visible`、`train_type_minute_highlight_enabled`、`train_type_minute_highlight_fills`）は、プリセットに含めない。定義は`_TRAIN_TYPE_CONFIG_FIELDS`の1か所。読み込み時は無視し、適用時は現在値を保持する。
@@ -139,7 +146,7 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 ## 9. 関連ドキュメント（`docs/design/`）
 
 - `TimetableDisplayConfig_設定項目一覧.md`：全フィールドの型・既定値・分類・プリセット対象・`None`の意味
-- `プリセットJSON_v2仕様.md`：プリセットJSON v2の仕様（実装済み。見出しの「（案）」の表記を外す作業が残っている）
+- `プリセットJSON_v2仕様.md`：プリセットJSON v2の仕様（実装済み）
 - `development_environment_guide.md`：AIツールの利用方針（§9）に、Copilotの利用が反映されていない。更新が必要
 
 ## 10. 今後の予定
@@ -147,11 +154,11 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 | 区分 | 内容 |
 |---|---|
 | P2.4 | 完了：Webの設定JSON廃止、RailwayStoreへの設定統合、TTL・所有確認・アップロード上限、Cookieの`secure`環境変数制御 |
-| P2.5 | Webのプリセット機能：ダウンロード／アップロード（正式な保存）、`localStorage`による作業復元。Windows版の検証・適用処理を再利用 |
+| P2.5 | 完了：Webのプリセット機能（ダウンロード／アップロード、`localStorage`によるデザイン復元） |
 | P2.6 | Windowsの保存先変更：`%APPDATA%`をやめ、ユーザー選択のフォルダへ。**設計が未決**（ダイヤ固有設定の保存先とキー、保存対象の範囲、既存データの移行、`.oudproj`との整合） |
 | 周辺機能 | プリセットの削除・名前変更・インポート／エクスポートUI、`base_preset_id`の運用 |
 | 公式プリセット | 京王電鉄風、JR東日本風の具体的な設定値（現在は空） |
-| 小作業 | `.gitignore`への一時ディレクトリの追加、開発環境手順書の更新、仕様書の「（案）」表記の削除 |
+| 小作業 | `.gitignore`への一時ディレクトリの追加、開発環境手順書の更新 |
 | 低優先度 | `timetable_border_color`、`timetable_border_width`の用途の確認（現状、ダイアログ・プレビュー・Excel・Webから参照なし。削除せず保持） |
 
 ## 11. 既知の制約・課題
@@ -159,12 +166,16 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 - Excel出力：同じセルに複数項目（行先と列車種別など）が入る場合、フォントは先頭項目のものがセル全体に使われる（共通の`ExcelWriter`の制約。リッチテキストで解消可能）。
 - Web：Windowsにある、フォント設定方式の循環を防ぐ選択肢の動的制限がない（循環しても、独立設定にフォールバックするため表示は壊れない）。優先度は低い。
 - 実機確認が必要：WebとWindowsの見た目の比較、Excelの罫線・書式の細部。
+- 未確認：WebでダウンロードしたJSONを、Windows版で読み込む確認（Windows版は`<oud2ファイル名>.presets.json`を読む）。
+- 通常の保存は制御文字を拒否しないため、直接送信するとExcel出力が失敗する可能性がある。
+- `save_presets()`は1MiBを確認しないため、大量に保存すると読み込めなくなる。
+- プリセットのフォント名で、プレビューのCSSに値を混入できる可能性がある（未検証）。
 
 ## 12. 直近の開発状態
 
 ### テスト結果
 
-- pytest：479 passed, 2 skipped（2026年12月23日、`pytest -s`）
+- pytest：510 passed, 2 skipped（2026年12月29日、`pytest -s`）
 
 ### 直近の完了
 
@@ -172,6 +183,8 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 - P2.2a、P2.2b、P2.3
 - P2.4a、P2.4b
 - Excel出力の空欄セル背景色の修正
+- Web版Excel出力に`striped_train_fill`が反映されない不具合の修正
+- P2.5（ブラウザでの手動確認済み）
 
 ### P2.4の動作確認状況
 
@@ -187,4 +200,4 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ�
 
 ### 次の作業
 
-- P2.5（Webのプリセット機能）
+- 未決定（P2.6の設計、公式プリセットの設定値など）
