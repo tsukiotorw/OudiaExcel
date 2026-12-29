@@ -327,10 +327,11 @@ def test_save_old_bool_striped_train_fill_as_string(
     loaded = load_display_config(oud2_path)
     save_station_settings(oud2_path, {}, loaded)
 
-    saved = json.loads(settings_path.read_text(encoding="utf-8"))
-    saved_value = saved["railways"][str(oud2_path.resolve())]["display_config"][
-        "striped_train_fill"
-    ]
+    record_path = (
+        settings_module.get_settings_dir() / f"{oud2_path.name}.settings.json"
+    )
+    saved = json.loads(record_path.read_text(encoding="utf-8"))
+    saved_value = saved["display_config"]["striped_train_fill"]
     assert saved_value == expected
     assert type(saved_value) is str
 
@@ -426,3 +427,71 @@ def test_load_station_no_mark_returns_empty_when_unset(
     save_station_aliases(oud2_path, {"仙台": "仙"})
 
     assert load_station_no_mark(oud2_path) == {}
+
+
+def test_legacy_settings_are_copied_and_old_file_is_kept(tmp_path) -> None:
+    oud2_path = tmp_path / "line.oud2"
+    oud2_path.write_text("", encoding="utf-8")
+    legacy_path = settings_module._get_settings_path()
+    legacy_path.parent.mkdir(parents=True, exist_ok=True)
+    legacy_path.write_text(
+        json.dumps(
+            {"railways": {str(oud2_path.resolve()): {"東京": "東"}}},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    before = legacy_path.read_bytes()
+
+    settings_module.migrate_legacy_settings(oud2_path)
+
+    record = settings_module.get_settings_dir() / "line.oud2.settings.json"
+    assert record.exists()
+    assert settings_module.load_station_aliases(oud2_path) == {"東京": "東"}
+    assert legacy_path.read_bytes() == before
+
+
+def test_same_file_name_gets_separate_records_and_moved_is_found(
+    tmp_path,
+) -> None:
+    paths = [tmp_path / name / "line.oud2" for name in ("a", "b", "c")]
+    for path in paths:
+        path.parent.mkdir()
+        path.write_text("", encoding="utf-8")
+    first, second, third = paths
+    settings_module.save_station_aliases(first, {"東京": "A"})
+    settings_module.save_station_aliases(second, {"東京": "B"})
+
+    assert settings_module.load_station_aliases(first) == {"東京": "A"}
+    assert settings_module.load_station_aliases(second) == {"東京": "B"}
+    # 元のファイルが残っている間は、引き継ぎの対象にしない。
+    assert settings_module.find_moved_settings(third) is None
+
+    first.unlink()
+    moved = settings_module.find_moved_settings(third)
+    settings_module.inherit_settings(third, moved)
+
+    assert settings_module.load_station_aliases(third) == {"東京": "A"}
+
+
+def test_broken_record_is_not_silently_replaced(tmp_path) -> None:
+    oud2_path = tmp_path / "line.oud2"
+    settings_module.save_station_aliases(oud2_path, {"東京": "東"})
+    record = settings_module.get_settings_dir() / "line.oud2.settings.json"
+    record.write_text("broken", encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        settings_module.save_station_aliases(oud2_path, {})
+
+    assert record.read_text(encoding="utf-8") == "broken"
+
+
+def test_settings_dir_is_read_from_config(tmp_path) -> None:
+    config_path = settings_module._get_config_path()
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(
+        json.dumps({"settings_dir": str(tmp_path / "chosen")}),
+        encoding="utf-8",
+    )
+
+    assert settings_module.get_settings_dir() == tmp_path / "chosen"

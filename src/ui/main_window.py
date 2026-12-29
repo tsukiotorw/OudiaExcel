@@ -12,7 +12,10 @@ from src.application.station_alias_settings import (
     load_station_aliases,
     load_display_config,
     save_station_settings,
-    load_station_no_mark
+    load_station_no_mark,
+    migrate_legacy_settings,
+    find_moved_settings,
+    inherit_settings,
 )
 from src.application.excel_export import export_station_timetable
 from src.application.preset_settings import (
@@ -197,6 +200,8 @@ class MainWindow:
             return
 
         # 駅略称設定を復元する
+        self._prepare_settings(Path(selected_file))
+
         try:
             aliases = load_station_aliases(Path(selected_file))
         except ValueError as exc:
@@ -252,6 +257,26 @@ class MainWindow:
             self.station_combo.current(0)
             self._on_station_selected()
 
+
+    def _prepare_settings(self, oud2_path: Path) -> None:
+        """旧形式の移行と、移動した路線の設定の引き継ぎを行う。"""
+        try:
+            migrate_legacy_settings(oud2_path)
+            moved = find_moved_settings(oud2_path)
+
+            if moved is not None and messagebox.askyesno(
+                "設定の引き継ぎ",
+                "同じ名前の路線の設定があります（移動前のファイルは"
+                "見つかりません）。引き継ぎますか？",
+                parent=self.root,
+            ):
+                inherit_settings(oud2_path, moved)
+
+        except (OSError, ValueError) as exc:
+            self._show_message(
+                "設定エラー",
+                f"設定を準備できませんでした。\n\n{exc}",
+            )
 
     def _update_station_list(self) -> None:
         """駅一覧を更新する。"""

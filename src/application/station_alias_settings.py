@@ -1,8 +1,11 @@
 
 """駅略称と時刻表表示設定の保存・読み込み。"""
 
+import ctypes
 import json
 import os
+import re
+import secrets
 from dataclasses import asdict, fields
 from pathlib import Path
 from typing import Any
@@ -91,6 +94,180 @@ def _get_railway_settings(
     return railway_settings
 
 
+_RECORD_VERSION = 1
+
+
+def _get_config_path() -> Path:
+    """保存先フォルダの場所を記録するファイルを返す。"""
+    return _get_settings_path().with_name("config.json")
+
+
+def _get_default_settings_dir() -> Path:
+    """既定の保存先（ドキュメント内のOuDiaExcel）を返す。"""
+    documents = Path.home() / "Documents"
+
+    if os.name == "nt":
+        # ドキュメントの場所を移動している場合にも対応する。
+        buffer = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(
+            None, 5, None, 0, buffer
+        ) == 0:
+            documents = Path(buffer.value)
+
+    return documents / "OuDiaExcel"
+
+
+def get_settings_dir() -> Path:
+    """路線ごとの設定を保存するフォルダを返す。"""
+    config_path = _get_config_path()
+
+    if not config_path.exists():
+        return _get_default_settings_dir()
+
+    try:
+        value = json.loads(config_path.read_text(encoding="utf-8"))
+        settings_dir = value["settings_dir"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError(
+            f"保存先の記録を読み込めません: {config_path}"
+        ) from exc
+
+    if not isinstance(settings_dir, str) or not settings_dir:
+        raise ValueError(f"保存先の記録が正しくありません: {config_path}")
+
+    return Path(settings_dir)
+
+
+def _same_path(first: str, second: str) -> bool:
+    return os.path.normcase(first) == os.path.normcase(second)
+
+
+def _read_record(path: Path) -> dict[str, Any]:
+    """路線ごとの設定ファイルを読み込む。"""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"設定ファイルを読み込めません: {path}") from exc
+
+    if (
+        not isinstance(record, dict)
+        or record.get("version") != _RECORD_VERSION
+        or not isinstance(record.get("oud2_path"), str)
+    ):
+        raise ValueError(f"設定ファイルの形式が正しくありません: {path}")
+
+    return record
+
+
+def _candidate_paths(oud2_path: Path) -> list[Path]:
+    """同じ.oud2名の設定ファイルを返す。"""
+    settings_dir = get_settings_dir()
+
+    if not settings_dir.is_dir():
+        return []
+
+    pattern = re.compile(
+        re.escape(oud2_path.name) + r"( \(\d+\))?\.settings\.json",
+        re.IGNORECASE,
+    )
+    return sorted(
+        path for path in settings_dir.iterdir()
+        if pattern.fullmatch(path.name)
+    )
+
+
+def _load_record(oud2_path: Path) -> tuple[Path | None, dict[str, Any]]:
+    """路線の設定を返す。新形式がなければ旧形式から読む。"""
+    target = str(oud2_path.resolve())
+    error: ValueError | None = None
+
+    for path in _candidate_paths(oud2_path):
+        try:
+            record = _read_record(path)
+        except ValueError as exc:
+            error = exc
+            continue
+
+        if _same_path(record["oud2_path"], target):
+            return path, record
+
+    # 壊れたファイルがあるときは、既定値で始めたように見せない。
+    if error is not None:
+        raise error
+
+    settings = _load_settings_file()
+
+    if target not in settings.get("railways", {}):
+        return None, {}
+
+    return None, _get_railway_settings(settings, oud2_path)
+
+
+def _new_record_path(oud2_path: Path) -> Path:
+    settings_dir = get_settings_dir()
+    path = settings_dir / f"{oud2_path.name}.settings.json"
+    number = 2
+
+    while path.exists():
+        path = settings_dir / f"{oud2_path.name} ({number}).settings.json"
+        number += 1
+
+    return path
+
+
+def _write_record(path: Path, record: dict[str, Any]) -> None:
+    """一時ファイルを経由して、安全に書き込む。"""
+    temp_path = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with temp_path.open("x", encoding="utf-8") as file:
+            json.dump(record, file, ensure_ascii=False, indent=2)
+            file.write("\n")
+        temp_path.replace(path)
+    except (OSError, TypeError, ValueError) as exc:
+        raise ValueError(f"設定ファイルを保存できません: {path}") from exc
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def migrate_legacy_settings(oud2_path: Path) -> None:
+    """旧形式の設定があり、新形式がなければコピーする。旧ファイルは残す。"""
+    record_path, railway_settings = _load_record(oud2_path)
+
+    if record_path is None and railway_settings:
+        _save_railway_settings(
+            oud2_path,
+            _validate_aliases(railway_settings.get("station_aliases", {})),
+        )
+
+
+def find_moved_settings(oud2_path: Path) -> Path | None:
+    """移動された可能性のある路線の設定ファイルを返す。
+
+    現在の路線の設定がなく、同じファイル名で、記録先の.oud2が
+    存在しないものを対象にする。複数ある場合は最も新しいもの。
+    """
+    record_path, railway_settings = _load_record(oud2_path)
+
+    if record_path is not None or railway_settings:
+        return None
+
+    moved = [
+        path for path in _candidate_paths(oud2_path)
+        if not Path(_read_record(path)["oud2_path"]).exists()
+    ]
+
+    return max(moved, key=lambda path: path.stat().st_mtime, default=None)
+
+
+def inherit_settings(oud2_path: Path, record_path: Path) -> None:
+    """移動前の設定を、現在の.oud2の設定にする。"""
+    record = _read_record(record_path)
+    record["oud2_path"] = str(oud2_path.resolve())
+    _write_record(record_path, record)
+
+
 def _validate_station_no_mark(value: Any) -> dict[str, bool]:
     """駅ごとの無印設定を検証する。"""
     if not isinstance(value, dict):
@@ -121,8 +298,7 @@ def _validate_aliases(value: Any) -> dict[str, str]:
 
 def load_station_no_mark(oud2_path: Path) -> dict[str, bool]:
     """駅ごとの無印設定を読み込む。"""
-    settings = _load_settings_file()
-    railway_settings = _get_railway_settings(settings, oud2_path)
+    railway_settings = _load_record(oud2_path)[1]
 
     value = railway_settings.get("station_no_mark", {})
     return _validate_station_no_mark(value)
@@ -130,8 +306,7 @@ def load_station_no_mark(oud2_path: Path) -> dict[str, bool]:
 
 def load_station_aliases(oud2_path: Path) -> dict[str, str]:
     """指定されたOuDiaSecondファイルの駅略称を読み込む。"""
-    settings = _load_settings_file()
-    railway_settings = _get_railway_settings(settings, oud2_path)
+    railway_settings = _load_record(oud2_path)[1]
 
     return _validate_aliases(
         railway_settings.get("station_aliases", {})
@@ -260,8 +435,7 @@ def _display_config_from_dict(
 
 def load_display_config(oud2_path: Path) -> TimetableDisplayConfig:
     """指定されたOuDiaSecondファイルの表示設定を読み込む。"""
-    settings = _load_settings_file()
-    railway_settings = _get_railway_settings(settings, oud2_path)
+    railway_settings = _load_record(oud2_path)[1]
 
     return _display_config_from_dict(
         railway_settings.get("display_config", {})
@@ -274,55 +448,30 @@ def _save_railway_settings(
     display_config: TimetableDisplayConfig | None = None,
     station_no_mark: dict[str, bool] | None = None,
 ) -> None:
-    """指定路線の設定を既存設定と合わせて保存する。"""
+    """指定路線の設定を既存設定と合わせて、路線ごとのファイルに保存する。"""
     aliases = _validate_aliases(aliases)
+    record_path, railway_settings = _load_record(oud2_path)
 
-    settings = _load_settings_file()
-    railway_key = str(oud2_path.resolve())
-
-    railway_settings = _get_railway_settings(settings, oud2_path)
-
-    if station_no_mark is not None:
-        station_no_mark = _validate_station_no_mark(station_no_mark)
-
-    # 旧形式から移行する場合も、既存の表示設定を維持する。
+    # 指定されていない項目は、既存の値を維持する。
     current_config = railway_settings.get("display_config", {})
-
-    current_station_no_mark = (
-        station_no_mark
-        if station_no_mark is not None
-        else railway_settings.get("station_no_mark", {})
-    )
-    current_station_no_mark = _validate_station_no_mark(
-        current_station_no_mark
-    )
 
     if display_config is not None:
         current_config = asdict(display_config)
 
-    settings["railways"][railway_key] = {
-        "station_aliases": aliases,
-        "display_config": current_config,
-        "station_no_mark": current_station_no_mark,
-    }
+    if station_no_mark is None:
+        station_no_mark = railway_settings.get("station_no_mark", {})
 
-    settings_path = _get_settings_path()
-    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    _write_record(
+        record_path or _new_record_path(oud2_path),
+        {
+            "version": _RECORD_VERSION,
+            "oud2_path": str(oud2_path.resolve()),
+            "station_aliases": aliases,
+            "display_config": current_config,
+            "station_no_mark": _validate_station_no_mark(station_no_mark),
+        },
+    )
 
-    try:
-        with settings_path.open("w", encoding="utf-8") as file:
-            json.dump(
-                settings,
-                file,
-                ensure_ascii=False,
-                indent=2,
-            )
-            file.write("\n")
-    except OSError as exc:
-        raise ValueError(
-            f"設定ファイルを保存できません: {settings_path}"
-        ) from exc
-    
 
 def save_station_aliases(
     oud2_path: Path,
