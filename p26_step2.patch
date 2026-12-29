@@ -1,0 +1,308 @@
+diff --git "a/docs/OuDiaExcel_\351\226\213\347\231\272\347\212\266\346\263\201\343\202\265\343\203\236\343\203\252\343\203\274.md" "b/docs/OuDiaExcel_\351\226\213\347\231\272\347\212\266\346\263\201\343\202\265\343\203\236\343\203\252\343\203\274.md"
+index 7ecabe0..ea1e9e0 100644
+--- "a/docs/OuDiaExcel_\351\226\213\347\231\272\347\212\266\346\263\201\343\202\265\343\203\236\343\203\252\343\203\274.md"
++++ "b/docs/OuDiaExcel_\351\226\213\347\231\272\347\212\266\346\263\201\343\202\265\343\203\236\343\203\252\343\203\274.md"
+@@ -156,18 +156,31 @@ Windows版とWeb版で、共通のドメインモデル・アプリケーショ
+ |---|---|
+ | P2.4 | 完了：Webの設定JSON廃止、RailwayStoreへの設定統合、TTL・所有確認・アップロード上限、Cookieの`secure`環境変数制御 |
+ | P2.5 | 完了：Webのプリセット機能（ダウンロード／アップロード、`localStorage`によるデザイン復元） |
+-| P2.6 | Windowsの保存先変更：`%APPDATA%`をやめ、ユーザー選択のフォルダへ。**設計が未決**（ダイヤ固有設定の保存先とキー、保存対象の範囲、既存データの移行、`.oudproj`との整合） |
++| P2.6 | 完了：Windowsの設定保存先の変更（10章の後の「Windows版の設定保存」を参照） |
+ | 周辺機能 | プリセットの削除・名前変更・インポート／エクスポートUI、`base_preset_id`の運用 |
+ | 公式プリセット | 京王電鉄風、JR東日本風の具体的な設定値（現在は空） |
+ | 小作業 | `.gitignore`への一時ディレクトリの追加、開発環境手順書の更新 |
+ | 低優先度 | `timetable_border_color`、`timetable_border_width`の用途の確認（現状、ダイアログ・プレビュー・Excel・Webから参照なし。削除せず保持） |
+ 
++### Windows版の設定保存（P2.6）
++
++- 保存先の既定は`ドキュメント\OuDiaExcel`。画面の「保存先」で変更できる。`%APPDATA%\OuDiaExcel\config.json`には、選んだパスだけを記録する
++- 路線ごとに`<oud2名>.settings.json`（`version: 1`）を作り、駅略称・無印・表示設定を保存する。ファイル内の`.oud2`のパスで照合する
++- 移動した`.oud2`は、引き継ぐか確認する。旧`station_aliases.json`は、開いた路線をコピーし、削除しない
++- 保存先の変更では、設定ファイルをコピーする。同じ路線の記録は、変更先を優先する
++- ユーザープリセットは、`.oud2`の隣のまま
++- 保存先のフォルダにアクセスできない場合（外付けドライブの取り外しなど）の警告はない
++- `.oudproj`は未着手
++
++### Windows版のプリセットファイル操作
++
++- 任意のJSONからの読み込み（一覧に追加）と、ユーザープリセットの上書き保存を実装済み
++
+ ## 11. 既知の制約・課題
+ 
+ - Excel出力：同じセルに複数項目（行先と列車種別など）が入る場合、フォントは先頭項目のものがセル全体に使われる（共通の`ExcelWriter`の制約。リッチテキストで解消可能）。
+ - Web：Windowsにある、フォント設定方式の循環を防ぐ選択肢の動的制限がない（循環しても、独立設定にフォールバックするため表示は壊れない）。優先度は低い。
+ - 実機確認が必要：WebとWindowsの見た目の比較、Excelの罫線・書式の細部。
+-- 未確認：WebでダウンロードしたJSONを、Windows版で読み込む確認（Windows版は`<oud2ファイル名>.presets.json`を読む）。
+ - 通常の保存は制御文字を拒否しないため、直接送信するとExcel出力が失敗する可能性がある。
+ - `save_presets()`は1MiBを確認しないため、大量に保存すると読み込めなくなる。
+ - プリセットのフォント名で、プレビューのCSSに値を混入できる可能性がある（未検証）。
+diff --git a/src/application/station_alias_settings.py b/src/application/station_alias_settings.py
+index e9cb0dd..65562f5 100644
+--- a/src/application/station_alias_settings.py
++++ b/src/application/station_alias_settings.py
+@@ -268,6 +268,97 @@ def inherit_settings(oud2_path: Path, record_path: Path) -> None:
+     _write_record(record_path, record)
+ 
+ 
++def change_settings_dir(new_dir: Path) -> None:
++    """保存先を変更する。設定ファイルはコピーし、元のファイルは残す。
++
++    変更先に同じ路線の記録がある場合は、変更先を優先する。
++    途中で失敗した場合は、保存先を変更しない。
++    """
++    new_dir = Path(new_dir).resolve()
++
++    try:
++        old_dir = get_settings_dir()
++    except ValueError:
++        # 保存先の記録が壊れている場合も、選び直せるようにする。
++        old_dir = None
++
++    copied: list[Path] = []
++
++    try:
++        new_dir.mkdir(parents=True, exist_ok=True)
++
++        if old_dir is not None and old_dir.is_dir():
++            if old_dir.resolve() != new_dir:
++                _copy_records(old_dir, new_dir, copied)
++
++        config_path = _get_config_path()
++        config_path.parent.mkdir(parents=True, exist_ok=True)
++        temp_path = config_path.with_name(
++            f".{config_path.name}.{secrets.token_hex(8)}.tmp"
++        )
++        try:
++            temp_path.write_text(
++                json.dumps(
++                    {"settings_dir": str(new_dir)},
++                    ensure_ascii=False,
++                ),
++                encoding="utf-8",
++            )
++            temp_path.replace(config_path)
++        finally:
++            temp_path.unlink(missing_ok=True)
++
++    except OSError as exc:
++        for path in copied:
++            path.unlink(missing_ok=True)
++        raise ValueError(f"保存先を変更できません: {new_dir}") from exc
++
++
++def _copy_records(old_dir: Path, new_dir: Path, copied: list[Path]) -> None:
++    """設定ファイルをコピーする。作ったファイルはcopiedに記録する。"""
++    pattern = re.compile(
++        r"(.+\.oud2)( \(\d+\))?\.settings\.json", re.IGNORECASE
++    )
++
++    def recorded_path(path: Path) -> str | None:
++        try:
++            return os.path.normcase(_read_record(path)["oud2_path"])
++        except ValueError:
++            return None
++
++    existing = {
++        recorded_path(path)
++        for path in new_dir.iterdir()
++        if pattern.fullmatch(path.name)
++    }
++
++    for source in sorted(old_dir.iterdir()):
++        match = pattern.fullmatch(source.name)
++
++        if match is None or not source.is_file():
++            continue
++
++        key = recorded_path(source)
++
++        if key is not None and key in existing:
++            continue
++
++        content = source.read_bytes()
++        target = new_dir / source.name
++        number = 2
++
++        while target.exists() and target.read_bytes() != content:
++            target = new_dir / f"{match[1]} ({number}).settings.json"
++            number += 1
++
++        if target.exists():
++            continue
++
++        with target.open("xb") as file:
++            copied.append(target)
++            file.write(content)
++
++
+ def _validate_station_no_mark(value: Any) -> dict[str, bool]:
+     """駅ごとの無印設定を検証する。"""
+     if not isinstance(value, dict):
+diff --git a/src/ui/main_window.py b/src/ui/main_window.py
+index b3f89c7..7bdcefb 100644
+--- a/src/ui/main_window.py
++++ b/src/ui/main_window.py
+@@ -16,6 +16,8 @@ from src.application.station_alias_settings import (
+     migrate_legacy_settings,
+     find_moved_settings,
+     inherit_settings,
++    get_settings_dir,
++    change_settings_dir,
+ )
+ from src.application.excel_export import export_station_timetable
+ from src.application.preset_settings import (
+@@ -162,6 +164,13 @@ class MainWindow:
+         )
+         png_export_button.pack(side=tk.LEFT)
+ 
++        settings_dir_button = tk.Button(
++            button_frame,
++            text="保存先",
++            command=self._open_settings_dir_dialog,
++        )
++        settings_dir_button.pack(side=tk.LEFT, padx=(8, 0))
++
+         self.timetable_preview = TimetablePreview(
+             frame,
+             display_config=self.display_config,
+@@ -199,8 +208,12 @@ class MainWindow:
+             )
+             return
+ 
++        self._restore_settings(Path(selected_file))
++
++    def _restore_settings(self, selected_file: Path) -> None:
++        """路線の保存済み設定を読み込み、画面に反映する。"""
+         # 駅略称設定を復元する
+-        self._prepare_settings(Path(selected_file))
++        self._prepare_settings(selected_file)
+ 
+         try:
+             aliases = load_station_aliases(Path(selected_file))
+@@ -258,6 +271,72 @@ class MainWindow:
+             self._on_station_selected()
+ 
+ 
++    def _open_settings_dir_dialog(self) -> None:
++        """設定の保存先を表示し、変更できるようにする。"""
++        dialog = tk.Toplevel(self.root)
++        dialog.title("設定の保存先")
++        dialog.transient(self.root)
++        dialog.resizable(False, False)
++
++        container = ttk.Frame(dialog, padding=12)
++        container.pack(fill=tk.BOTH, expand=True)
++
++        current = tk.StringVar()
++
++        try:
++            current.set(str(get_settings_dir()))
++        except ValueError as exc:
++            current.set(str(exc))
++
++        ttk.Label(container, text="現在の保存先").pack(anchor=tk.W)
++        ttk.Label(
++            container,
++            textvariable=current,
++            wraplength=420,
++        ).pack(anchor=tk.W, pady=(4, 8))
++        ttk.Label(
++            container,
++            text="変更すると設定ファイルをコピーします。元のファイルは残ります。",
++        ).pack(anchor=tk.W)
++
++        def change() -> None:
++            directory = filedialog.askdirectory(
++                parent=dialog,
++                title="保存先のフォルダを選択",
++            )
++
++            if not directory:
++                return
++
++            try:
++                change_settings_dir(Path(directory))
++                current.set(str(get_settings_dir()))
++            except ValueError as exc:
++                self._show_message(
++                    "保存先の変更エラー",
++                    f"保存先を変更できませんでした。\n\n{exc}",
++                )
++                return
++
++            # 変更先の設定が優先されるため、読み込み直す。
++            if self.railway is not None:
++                self._restore_settings(Path(self.file_path.get()))
++
++        button_frame = ttk.Frame(container)
++        button_frame.pack(fill=tk.X, pady=(12, 0))
++        ttk.Button(
++            button_frame,
++            text="保存先を変更",
++            command=change,
++        ).pack(side=tk.LEFT)
++        ttk.Button(
++            button_frame,
++            text="閉じる",
++            command=dialog.destroy,
++        ).pack(side=tk.RIGHT)
++
++        dialog.grab_set()
++
+     def _prepare_settings(self, oud2_path: Path) -> None:
+         """旧形式の移行と、移動した路線の設定の引き継ぎを行う。"""
+         try:
+diff --git a/tests/application/test_station_alias_settings.py b/tests/application/test_station_alias_settings.py
+index 93876f6..059988d 100644
+--- a/tests/application/test_station_alias_settings.py
++++ b/tests/application/test_station_alias_settings.py
+@@ -495,3 +495,49 @@ def test_settings_dir_is_read_from_config(tmp_path) -> None:
+     )
+ 
+     assert settings_module.get_settings_dir() == tmp_path / "chosen"
++
++
++def test_change_settings_dir_copies_and_prefers_destination(tmp_path) -> None:
++    shared, only_old = tmp_path / "a.oud2", tmp_path / "b.oud2"
++    new_dir = tmp_path / "new"
++    settings_module.save_station_aliases(shared, {"東京": "新"})
++    settings_module.change_settings_dir(new_dir)
++    old_dir = settings_module._get_default_settings_dir()
++
++    # 元の保存先に戻し、両方に同じ路線の記録がある状態にする。
++    settings_module.change_settings_dir(old_dir)
++    settings_module.save_station_aliases(shared, {"東京": "旧"})
++    settings_module.save_station_aliases(only_old, {"東京": "B"})
++    settings_module.change_settings_dir(new_dir)
++
++    assert settings_module.get_settings_dir() == new_dir.resolve()
++    assert settings_module.load_station_aliases(shared) == {"東京": "新"}
++    assert settings_module.load_station_aliases(only_old) == {"東京": "B"}
++    assert len(list(old_dir.glob("*.settings.json"))) == 2
++
++
++def test_change_settings_dir_keeps_current_dir_on_failure(tmp_path) -> None:
++    settings_module.save_station_aliases(tmp_path / "a.oud2", {})
++    before = settings_module.get_settings_dir()
++    not_a_dir = tmp_path / "file"
++    not_a_dir.write_text("", encoding="utf-8")
++
++    with pytest.raises(ValueError):
++        settings_module.change_settings_dir(not_a_dir)
++
++    assert settings_module.get_settings_dir() == before
++
++
++def test_change_settings_dir_keeps_same_name_records(tmp_path) -> None:
++    first, second = tmp_path / "a" / "x.oud2", tmp_path / "b" / "x.oud2"
++    new_dir = tmp_path / "new"
++    settings_module.change_settings_dir(new_dir)
++    settings_module.save_station_aliases(first, {"東京": "A"})
++    settings_module.change_settings_dir(tmp_path / "other")
++    for record in (tmp_path / "other").glob("*.json"):
++        record.unlink()
++    settings_module.save_station_aliases(second, {"東京": "B"})
++    settings_module.change_settings_dir(new_dir)
++
++    assert settings_module.load_station_aliases(first) == {"東京": "A"}
++    assert settings_module.load_station_aliases(second) == {"東京": "B"}

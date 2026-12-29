@@ -268,6 +268,97 @@ def inherit_settings(oud2_path: Path, record_path: Path) -> None:
     _write_record(record_path, record)
 
 
+def change_settings_dir(new_dir: Path) -> None:
+    """保存先を変更する。設定ファイルはコピーし、元のファイルは残す。
+
+    変更先に同じ路線の記録がある場合は、変更先を優先する。
+    途中で失敗した場合は、保存先を変更しない。
+    """
+    new_dir = Path(new_dir).resolve()
+
+    try:
+        old_dir = get_settings_dir()
+    except ValueError:
+        # 保存先の記録が壊れている場合も、選び直せるようにする。
+        old_dir = None
+
+    copied: list[Path] = []
+
+    try:
+        new_dir.mkdir(parents=True, exist_ok=True)
+
+        if old_dir is not None and old_dir.is_dir():
+            if old_dir.resolve() != new_dir:
+                _copy_records(old_dir, new_dir, copied)
+
+        config_path = _get_config_path()
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = config_path.with_name(
+            f".{config_path.name}.{secrets.token_hex(8)}.tmp"
+        )
+        try:
+            temp_path.write_text(
+                json.dumps(
+                    {"settings_dir": str(new_dir)},
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            temp_path.replace(config_path)
+        finally:
+            temp_path.unlink(missing_ok=True)
+
+    except OSError as exc:
+        for path in copied:
+            path.unlink(missing_ok=True)
+        raise ValueError(f"保存先を変更できません: {new_dir}") from exc
+
+
+def _copy_records(old_dir: Path, new_dir: Path, copied: list[Path]) -> None:
+    """設定ファイルをコピーする。作ったファイルはcopiedに記録する。"""
+    pattern = re.compile(
+        r"(.+\.oud2)( \(\d+\))?\.settings\.json", re.IGNORECASE
+    )
+
+    def recorded_path(path: Path) -> str | None:
+        try:
+            return os.path.normcase(_read_record(path)["oud2_path"])
+        except ValueError:
+            return None
+
+    existing = {
+        recorded_path(path)
+        for path in new_dir.iterdir()
+        if pattern.fullmatch(path.name)
+    }
+
+    for source in sorted(old_dir.iterdir()):
+        match = pattern.fullmatch(source.name)
+
+        if match is None or not source.is_file():
+            continue
+
+        key = recorded_path(source)
+
+        if key is not None and key in existing:
+            continue
+
+        content = source.read_bytes()
+        target = new_dir / source.name
+        number = 2
+
+        while target.exists() and target.read_bytes() != content:
+            target = new_dir / f"{match[1]} ({number}).settings.json"
+            number += 1
+
+        if target.exists():
+            continue
+
+        with target.open("xb") as file:
+            copied.append(target)
+            file.write(content)
+
+
 def _validate_station_no_mark(value: Any) -> dict[str, bool]:
     """駅ごとの無印設定を検証する。"""
     if not isinstance(value, dict):

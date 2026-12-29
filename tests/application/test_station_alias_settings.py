@@ -495,3 +495,49 @@ def test_settings_dir_is_read_from_config(tmp_path) -> None:
     )
 
     assert settings_module.get_settings_dir() == tmp_path / "chosen"
+
+
+def test_change_settings_dir_copies_and_prefers_destination(tmp_path) -> None:
+    shared, only_old = tmp_path / "a.oud2", tmp_path / "b.oud2"
+    new_dir = tmp_path / "new"
+    settings_module.save_station_aliases(shared, {"東京": "新"})
+    settings_module.change_settings_dir(new_dir)
+    old_dir = settings_module._get_default_settings_dir()
+
+    # 元の保存先に戻し、両方に同じ路線の記録がある状態にする。
+    settings_module.change_settings_dir(old_dir)
+    settings_module.save_station_aliases(shared, {"東京": "旧"})
+    settings_module.save_station_aliases(only_old, {"東京": "B"})
+    settings_module.change_settings_dir(new_dir)
+
+    assert settings_module.get_settings_dir() == new_dir.resolve()
+    assert settings_module.load_station_aliases(shared) == {"東京": "新"}
+    assert settings_module.load_station_aliases(only_old) == {"東京": "B"}
+    assert len(list(old_dir.glob("*.settings.json"))) == 2
+
+
+def test_change_settings_dir_keeps_current_dir_on_failure(tmp_path) -> None:
+    settings_module.save_station_aliases(tmp_path / "a.oud2", {})
+    before = settings_module.get_settings_dir()
+    not_a_dir = tmp_path / "file"
+    not_a_dir.write_text("", encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        settings_module.change_settings_dir(not_a_dir)
+
+    assert settings_module.get_settings_dir() == before
+
+
+def test_change_settings_dir_keeps_same_name_records(tmp_path) -> None:
+    first, second = tmp_path / "a" / "x.oud2", tmp_path / "b" / "x.oud2"
+    new_dir = tmp_path / "new"
+    settings_module.change_settings_dir(new_dir)
+    settings_module.save_station_aliases(first, {"東京": "A"})
+    settings_module.change_settings_dir(tmp_path / "other")
+    for record in (tmp_path / "other").glob("*.json"):
+        record.unlink()
+    settings_module.save_station_aliases(second, {"東京": "B"})
+    settings_module.change_settings_dir(new_dir)
+
+    assert settings_module.load_station_aliases(first) == {"東京": "A"}
+    assert settings_module.load_station_aliases(second) == {"東京": "B"}

@@ -16,6 +16,8 @@ from src.application.station_alias_settings import (
     migrate_legacy_settings,
     find_moved_settings,
     inherit_settings,
+    get_settings_dir,
+    change_settings_dir,
 )
 from src.application.excel_export import export_station_timetable
 from src.application.preset_settings import (
@@ -162,6 +164,13 @@ class MainWindow:
         )
         png_export_button.pack(side=tk.LEFT)
 
+        settings_dir_button = tk.Button(
+            button_frame,
+            text="保存先",
+            command=self._open_settings_dir_dialog,
+        )
+        settings_dir_button.pack(side=tk.LEFT, padx=(8, 0))
+
         self.timetable_preview = TimetablePreview(
             frame,
             display_config=self.display_config,
@@ -199,8 +208,12 @@ class MainWindow:
             )
             return
 
+        self._restore_settings(Path(selected_file))
+
+    def _restore_settings(self, selected_file: Path) -> None:
+        """路線の保存済み設定を読み込み、画面に反映する。"""
         # 駅略称設定を復元する
-        self._prepare_settings(Path(selected_file))
+        self._prepare_settings(selected_file)
 
         try:
             aliases = load_station_aliases(Path(selected_file))
@@ -257,6 +270,72 @@ class MainWindow:
             self.station_combo.current(0)
             self._on_station_selected()
 
+
+    def _open_settings_dir_dialog(self) -> None:
+        """設定の保存先を表示し、変更できるようにする。"""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("設定の保存先")
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+
+        container = ttk.Frame(dialog, padding=12)
+        container.pack(fill=tk.BOTH, expand=True)
+
+        current = tk.StringVar()
+
+        try:
+            current.set(str(get_settings_dir()))
+        except ValueError as exc:
+            current.set(str(exc))
+
+        ttk.Label(container, text="現在の保存先").pack(anchor=tk.W)
+        ttk.Label(
+            container,
+            textvariable=current,
+            wraplength=420,
+        ).pack(anchor=tk.W, pady=(4, 8))
+        ttk.Label(
+            container,
+            text="変更すると設定ファイルをコピーします。元のファイルは残ります。",
+        ).pack(anchor=tk.W)
+
+        def change() -> None:
+            directory = filedialog.askdirectory(
+                parent=dialog,
+                title="保存先のフォルダを選択",
+            )
+
+            if not directory:
+                return
+
+            try:
+                change_settings_dir(Path(directory))
+                current.set(str(get_settings_dir()))
+            except ValueError as exc:
+                self._show_message(
+                    "保存先の変更エラー",
+                    f"保存先を変更できませんでした。\n\n{exc}",
+                )
+                return
+
+            # 変更先の設定が優先されるため、読み込み直す。
+            if self.railway is not None:
+                self._restore_settings(Path(self.file_path.get()))
+
+        button_frame = ttk.Frame(container)
+        button_frame.pack(fill=tk.X, pady=(12, 0))
+        ttk.Button(
+            button_frame,
+            text="保存先を変更",
+            command=change,
+        ).pack(side=tk.LEFT)
+        ttk.Button(
+            button_frame,
+            text="閉じる",
+            command=dialog.destroy,
+        ).pack(side=tk.RIGHT)
+
+        dialog.grab_set()
 
     def _prepare_settings(self, oud2_path: Path) -> None:
         """旧形式の移行と、移動した路線の設定の引き継ぎを行う。"""
