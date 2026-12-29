@@ -29,7 +29,8 @@ Web版の主なファイル：
 - `src/web/static/css/style.css`
 
 起動コマンド：
-`python -m uvicorn src.web.main:app --reload`
+- `python -m src.ui.main_window`
+- `python -m uvicorn src.web.main:app --reload`
 
 ## 3. アプリケーションの基本構成
 
