@@ -1,7 +1,7 @@
 from pathlib import Path
 import secrets
 import tkinter as tk
-from tkinter import filedialog, simpledialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from src.ui.timetable_image_exporter import TimetableImageExporter
 from src.ui.timetable_preview import TimetablePreview
@@ -19,6 +19,9 @@ from src.application.preset_settings import (
     Preset,
     load_official_presets,
     load_presets,
+    load_presets_file,
+    merge_presets,
+    overwrite_preset,
     save_presets,
     apply_preset,
 )
@@ -555,6 +558,117 @@ class MainWindow:
                     "プリセット保存エラー",
                     f"プリセットを保存できませんでした。\n\n{exc}",
                 )
+
+        def select_index(index: int) -> None:
+            preset_list.selection_clear(0, tk.END)
+            preset_list.selection_set(index)
+            preset_list.see(index)
+
+        def import_presets() -> None:
+            """選んだJSONのプリセットを、ユーザープリセットに追加する。"""
+            file_name = filedialog.askopenfilename(
+                parent=dialog,
+                title="プリセットファイルを読み込む",
+                filetypes=[("プリセットJSON", "*.json")],
+            )
+
+            if not file_name:
+                return
+
+            try:
+                path = Path(self.file_path.get())
+                imported = load_presets_file(Path(file_name))
+
+                if not imported:
+                    self._show_message(
+                        "読み込み",
+                        "ファイルにプリセットがありません。",
+                    )
+                    return
+
+                current_presets = load_presets(path)
+                save_presets(
+                    path,
+                    merge_presets(current_presets, imported),
+                )
+                refresh_preset_list()
+
+            except (OSError, ValueError) as exc:
+                self._show_message(
+                    "プリセット読み込みエラー",
+                    f"プリセットを読み込めませんでした。\n\n{exc}",
+                )
+                return
+
+            select_index(len(preset_items) - len(imported))
+
+        def overwrite_selected_preset() -> None:
+            """選択中のユーザープリセットを、現在の設定で置き換える。"""
+            selection = preset_list.curselection()
+
+            if not selection:
+                self._show_message(
+                    "未選択",
+                    "プリセットを選択してください。",
+                )
+                return
+
+            index = selection[0]
+
+            if index < len(load_official_presets()):
+                self._show_message(
+                    "上書きできません",
+                    "公式プリセットは上書きできません。",
+                )
+                return
+
+            preset = preset_items[index]
+
+            if not messagebox.askyesno(
+                "上書き保存",
+                f"「{preset.name}」を現在の設定で上書きしますか？",
+                parent=dialog,
+            ):
+                return
+
+            try:
+                path = Path(self.file_path.get())
+                save_presets(
+                    path,
+                    overwrite_preset(
+                        load_presets(path),
+                        preset.id,
+                        self.display_config,
+                    ),
+                )
+                refresh_preset_list()
+
+            except (OSError, ValueError) as exc:
+                self._show_message(
+                    "プリセット保存エラー",
+                    f"プリセットを保存できませんでした。\n\n{exc}",
+                )
+                return
+
+            select_index(index)
+
+        file_button_frame = ttk.Frame(container)
+        file_button_frame.pack(
+            fill=tk.X,
+            pady=(10, 0),
+        )
+
+        ttk.Button(
+            file_button_frame,
+            text="ファイルから読み込む",
+            command=import_presets,
+        ).pack(side=tk.LEFT)
+
+        ttk.Button(
+            file_button_frame,
+            text="上書き保存",
+            command=overwrite_selected_preset,
+        ).pack(side=tk.LEFT, padx=(8, 0))
 
         button_frame = ttk.Frame(container)
         button_frame.pack(

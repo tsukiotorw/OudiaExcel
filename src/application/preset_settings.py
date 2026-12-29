@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 import math
 import os
 
 import secrets
 import stat
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -417,6 +418,63 @@ def apply_preset(
     return _display_config_from_dict(merged_config)
 
 
+def load_presets_file(path: Path) -> list[Preset]:
+    """利用者が選んだJSONファイルからプリセットを読み込む。"""
+    if not path.is_file():
+        raise ValueError(f"プリセットファイルがありません: {path}")
+
+    try:
+        return _load_presets_file(path)
+    except ValueError as exc:
+        if str(path) in str(exc):
+            raise
+        raise ValueError(f"{exc} (ファイル: {path})") from exc
+
+
+def merge_presets(
+    current: list[Preset],
+    imported: list[Preset],
+) -> list[Preset]:
+    """読み込んだプリセットを追加する。重複するIDと名前は変更する。"""
+    result = list(current)
+    ids = {preset.id for preset in result}
+    names = {preset.name.strip() for preset in result}
+
+    for preset in imported:
+        preset_id = preset.id
+        while preset_id in ids:
+            preset_id = secrets.token_hex(8)
+
+        name = preset.name
+        number = 2
+        while name.strip() in names:
+            name = f"{preset.name.strip()} ({number})"
+            number += 1
+
+        ids.add(preset_id)
+        names.add(name.strip())
+        result.append(replace(preset, id=preset_id, name=name))
+
+    return result
+
+
+def overwrite_preset(
+    presets: list[Preset],
+    preset_id: str,
+    config: TimetableDisplayConfig,
+) -> list[Preset]:
+    """指定IDの設定だけを置き換える。名前や未知項目は保持する。"""
+    if not any(preset.id == preset_id for preset in presets):
+        raise ValueError("上書きするプリセットが見つかりません")
+
+    return [
+        replace(preset, config=deepcopy(config))
+        if preset.id == preset_id
+        else preset
+        for preset in presets
+    ]
+
+
 def apply_official_preset(
     current_config: TimetableDisplayConfig,
     preset: Preset,
@@ -497,6 +555,18 @@ def save_presets(oud2_path: Path, presets: list[Preset]) -> None:
 
     serialized = _serialize_presets(presets)
     path = _get_presets_path(oud2_path)
+
+    # 保存すると読み込めなくなる大きさは、書き込む前に拒否する。
+    content = json.dumps(
+        {"version": _FILE_VERSION, "presets": serialized},
+        ensure_ascii=False,
+        indent=2,
+        allow_nan=False,
+    ) + "\n"
+    if len(content.replace("\n", os.linesep).encode("utf-8")) > (
+        MAX_PRESET_JSON_BYTES
+    ):
+        raise ValueError("プリセットの合計が1MiBを超えるため保存できません")
 
     # 不正・未知バージョンの既存ファイルを黙って置き換えない。
     _load_presets_file(path)

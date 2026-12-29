@@ -1650,3 +1650,63 @@ def test_load_presets_json_rejects_unsafe_characters(
 
     with pytest.raises(ValueError):
         preset_settings.load_presets_json(data)
+
+
+def _preset(preset_id: str, name: str, **extra) -> preset_settings.Preset:
+    return preset_settings.Preset(
+        id=preset_id,
+        name=name,
+        base_preset_id=None,
+        config=preset_settings.TimetableDisplayConfig(),
+        extra_config=extra,
+    )
+
+
+def test_load_presets_file_reads_any_file_name(tmp_path) -> None:
+    path = tmp_path / "デザイン.json"
+    path.write_text(
+        preset_settings.presets_to_json([_preset("a", "昼")]),
+        encoding="utf-8",
+    )
+
+    assert [p.name for p in preset_settings.load_presets_file(path)] == ["昼"]
+    with pytest.raises(ValueError):
+        preset_settings.load_presets_file(tmp_path / "missing.json")
+
+
+def test_merge_presets_renames_duplicates() -> None:
+    merged = preset_settings.merge_presets(
+        [_preset("a", "昼"), _preset("b", "昼 (2)")],
+        [_preset("a", "昼")],
+    )
+
+    assert merged[-1].name == "昼 (3)"
+    assert len({preset.id for preset in merged}) == 3
+
+
+def test_overwrite_preset_keeps_identity_and_unknown_items() -> None:
+    config = preset_settings.TimetableDisplayConfig(title_font_name="New")
+    presets = [_preset("a", "昼", unknown=1), _preset("b", "夜")]
+
+    result = preset_settings.overwrite_preset(presets, "a", config)
+
+    assert (result[0].id, result[0].name) == ("a", "昼")
+    assert result[0].extra_config == {"unknown": 1}
+    assert result[0].config.title_font_name == "New"
+    assert result[1] is presets[1]
+    with pytest.raises(ValueError):
+        preset_settings.overwrite_preset(presets, "none", config)
+
+
+def test_save_presets_rejects_oversized_file(tmp_path) -> None:
+    oud2_path = tmp_path / "line.oud2"
+    preset_settings.save_presets(oud2_path, [_preset("a", "昼")])
+    saved = (tmp_path / "line.oud2.presets.json").read_bytes()
+
+    with pytest.raises(ValueError):
+        preset_settings.save_presets(
+            oud2_path,
+            [_preset("a", "昼", unknown="x" * (1024 * 1024))],
+        )
+
+    assert (tmp_path / "line.oud2.presets.json").read_bytes() == saved
