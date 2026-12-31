@@ -3629,3 +3629,37 @@ def test_upload_preset_marks_page_for_design_record(
     response = _upload_preset(_test_client(), railway_id, content)
 
     assert expected in response.text
+
+
+def test_uploaded_font_names_cannot_inject_css(parsed_railway) -> None:
+    railway_id = _register_railway(parsed_railway, "css-upload")
+    injected = "x'; background-image: url(/leak); a:'"
+    content = _presets_json(("a", injected))
+
+    response = _upload_preset(_test_client(), railway_id, content)
+
+    assert "background-image: url(/leak);" not in response.text
+    config = routes._display_config_from_settings(
+        routes._load_railway_settings(railway_id, "test-session")
+    )
+    assert config.title_font_name == "x background-image: url(/leak) a:"
+
+
+def test_save_settings_removes_unsafe_characters(parsed_railway) -> None:
+    railway_id = _register_railway(parsed_railway, "unsafe-form")
+
+    _test_client().post(
+        "/settings",
+        data={
+            "railway_id": railway_id,
+            "up_header_text": "上\u0001り",
+            "title_font_name": "Font';}",
+        },
+    )
+
+    config = routes._display_config_from_settings(
+        routes._load_railway_settings(railway_id, "test-session")
+    )
+    assert config.up_header_text == "上り"
+    assert config.title_font_name == "Font"
+

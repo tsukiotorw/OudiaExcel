@@ -4,7 +4,7 @@ import os
 import re
 import secrets
 from copy import deepcopy
-from dataclasses import asdict, replace
+from dataclasses import asdict, fields, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -18,6 +18,7 @@ from starlette.datastructures import UploadFile as FormUploadFile
 
 from src.application.excel_export import export_station_timetable
 from src.application.oud2_loader import load_oud2
+from src.application.preset_validation import has_unsafe_character
 from src.application.preset_settings import (
     MAX_PRESET_JSON_BYTES,
     Preset,
@@ -1054,6 +1055,17 @@ def _display_settings_from_config(
         else None
     )
 
+    # プリセット由来のフォント名も、CSSに安全な形にする。
+    defaults = TimetableDisplayConfig()
+    cleaned_names = {}
+    for field in fields(TimetableDisplayConfig):
+        value = getattr(config, field.name)
+        if field.name.endswith("font_name") and value is not None:
+            cleaned_names[field.name] = _clean_font_name(value) or getattr(
+                defaults, field.name
+            )
+    config = replace(config, **cleaned_names)
+
     # Web入力欄の刻みに合わせる（合わない値は保存時に失われるため）。
     def to_half(value: float) -> float:
         return round(value * 2) / 2
@@ -1999,12 +2011,37 @@ async def select_station(
     return _set_session_cookie(response, session_id, is_new_session)
 
 
+# フォント名はCSSに埋め込むため、値を区切れる文字は取り除く。
+_CSS_UNSAFE_CHARACTERS = frozenset("'\"\\;{}<>")
+
+
+def _clean_text(value: str) -> str:
+    """Excel出力などで使えない文字を取り除く。"""
+    return "".join(
+        char for char in value if not has_unsafe_character(char)
+    )
+
+
+def _clean_font_name(value: str) -> str:
+    return "".join(
+        char for char in _clean_text(value)
+        if char not in _CSS_UNSAFE_CHARACTERS
+    ).strip()
+
+
 def _build_settings_from_form(
     form_data,
     railway: Railway,
     existing_settings: dict,
 ) -> dict:
     """フォーム値と既存設定から、保存する設定を組み立てる（保存はしない）。"""
+    form_data = {
+        key: (
+            _clean_font_name(value) if key.endswith("font_name")
+            else _clean_text(value)
+        ) if isinstance(value, str) else value
+        for key, value in form_data.items()
+    }
     station_aliases: dict[str, str] = {}
     station_no_mark: dict[str, bool] = {}
 
