@@ -27,6 +27,8 @@ from src.application.preset_settings import (
     load_presets_file,
     merge_presets,
     overwrite_preset,
+    rename_preset,
+    delete_preset,
     save_presets,
     apply_preset,
 )
@@ -756,6 +758,94 @@ class MainWindow:
 
             select_index(index)
 
+        def selected_user_preset() -> tuple[int, Preset] | None:
+            """選択中のユーザープリセットと、その位置を返す。"""
+            selection = preset_list.curselection()
+
+            if not selection:
+                self._show_message(
+                    "未選択",
+                    "プリセットを選択してください。",
+                )
+                return None
+
+            index = selection[0]
+
+            if index < len(load_official_presets()):
+                self._show_message(
+                    "変更できません",
+                    "公式プリセットは名前の変更や削除ができません。",
+                )
+                return None
+
+            return index, preset_items[index]
+
+        def rename_selected_preset() -> None:
+            """選択中のユーザープリセットの名前を変更する。"""
+            selected = selected_user_preset()
+
+            if selected is None:
+                return
+
+            index, preset = selected
+            new_name = simpledialog.askstring(
+                "名前の変更",
+                "新しいプリセット名を入力してください。",
+                initialvalue=preset.name,
+                parent=dialog,
+            )
+
+            if new_name is None:
+                return
+
+            try:
+                path = Path(self.file_path.get())
+                save_presets(
+                    path,
+                    rename_preset(load_presets(path), preset.id, new_name),
+                )
+                refresh_preset_list()
+
+            except (OSError, ValueError) as exc:
+                self._show_message(
+                    "名前の変更エラー",
+                    f"名前を変更できませんでした。\n\n{exc}",
+                )
+                return
+
+            select_index(index)
+
+        def delete_selected_preset() -> None:
+            """選択中のユーザープリセットを、確認のうえ削除する。"""
+            selected = selected_user_preset()
+
+            if selected is None:
+                return
+
+            _, preset = selected
+
+            if not messagebox.askyesno(
+                "削除",
+                f"「{preset.name}」を削除しますか？\n元に戻せません。",
+                default=messagebox.NO,
+                parent=dialog,
+            ):
+                return
+
+            try:
+                path = Path(self.file_path.get())
+                save_presets(
+                    path,
+                    delete_preset(load_presets(path), preset.id),
+                )
+                refresh_preset_list()
+
+            except (OSError, ValueError) as exc:
+                self._show_message(
+                    "削除エラー",
+                    f"プリセットを削除できませんでした。\n\n{exc}",
+                )
+
         file_button_frame = ttk.Frame(container)
         file_button_frame.pack(
             fill=tk.X,
@@ -772,6 +862,18 @@ class MainWindow:
             file_button_frame,
             text="上書き保存",
             command=overwrite_selected_preset,
+        ).pack(side=tk.LEFT, padx=(8, 0))
+
+        ttk.Button(
+            file_button_frame,
+            text="名前を変更",
+            command=rename_selected_preset,
+        ).pack(side=tk.LEFT, padx=(8, 0))
+
+        ttk.Button(
+            file_button_frame,
+            text="削除",
+            command=delete_selected_preset,
         ).pack(side=tk.LEFT, padx=(8, 0))
 
         button_frame = ttk.Frame(container)

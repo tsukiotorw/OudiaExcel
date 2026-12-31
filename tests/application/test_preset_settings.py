@@ -1710,3 +1710,35 @@ def test_save_presets_rejects_oversized_file(tmp_path) -> None:
         )
 
     assert (tmp_path / "line.oud2.presets.json").read_bytes() == saved
+
+
+def test_rename_preset_keeps_other_values() -> None:
+    presets = [_preset("a", "昼", unknown=1), _preset("b", "夜")]
+
+    result = preset_settings.rename_preset(presets, "a", " 朝 ")
+
+    assert (result[0].id, result[0].name) == ("a", "朝")
+    assert result[0].extra_config == {"unknown": 1}
+    assert result[1] is presets[1]
+
+
+@pytest.mark.parametrize(
+    ("preset_id", "name"),
+    [("a", "  "), ("a", "夜"), ("none", "朝")],
+)
+def test_rename_preset_rejects_invalid_request(
+    preset_id: str,
+    name: str,
+) -> None:
+    presets = [_preset("a", "昼"), _preset("b", "夜")]
+
+    with pytest.raises(ValueError):
+        preset_settings.rename_preset(presets, preset_id, name)
+
+
+def test_delete_preset_removes_only_target() -> None:
+    presets = [_preset("a", "昼"), _preset("b", "夜")]
+
+    assert preset_settings.delete_preset(presets, "a") == [presets[1]]
+    with pytest.raises(ValueError):
+        preset_settings.delete_preset(presets, "none")

@@ -475,6 +475,40 @@ def overwrite_preset(
     ]
 
 
+def rename_preset(
+    presets: list[Preset],
+    preset_id: str,
+    new_name: str,
+) -> list[Preset]:
+    """指定IDのプリセットの名前を変更する。"""
+    name = new_name.strip()
+
+    if not name:
+        raise ValueError("プリセット名を入力してください")
+    if not any(preset.id == preset_id for preset in presets):
+        raise ValueError("名前を変更するプリセットが見つかりません")
+    if any(
+        preset.id != preset_id and preset.name.strip() == name
+        for preset in presets
+    ):
+        raise ValueError("同じ名前のプリセットがあります")
+
+    return [
+        replace(preset, name=name) if preset.id == preset_id else preset
+        for preset in presets
+    ]
+
+
+def delete_preset(presets: list[Preset], preset_id: str) -> list[Preset]:
+    """指定IDのプリセットを取り除く。"""
+    remaining = [preset for preset in presets if preset.id != preset_id]
+
+    if len(remaining) == len(presets):
+        raise ValueError("削除するプリセットが見つかりません")
+
+    return remaining
+
+
 def apply_official_preset(
     current_config: TimetableDisplayConfig,
     preset: Preset,
